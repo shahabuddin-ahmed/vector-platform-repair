@@ -1,0 +1,49 @@
+{
+  "runtime": "Node.js 24 or later. JavaScript or TypeScript repairs accepted.",
+  "command": "node src/cli.mjs <database-path>; read one JSON command from stdin; emit one JSON result. Keep ok boolean and credits (available balance) on successful commands.",
+  "examples": [
+    {
+      "op": "init",
+      "tenant_id": "a",
+      "account_id": "wallet",
+      "credits": 100
+    },
+    {
+      "op": "reserve",
+      "tenant_id": "a",
+      "account_id": "wallet",
+      "request_id": "r1",
+      "idempotency_key": "k1",
+      "amount": 70
+    },
+    {
+      "op": "settle",
+      "tenant_id": "a",
+      "account_id": "wallet",
+      "request_id": "r1",
+      "idempotency_key": "s1",
+      "actual_usage": 30
+    },
+    {
+      "op": "balance",
+      "tenant_id": "a",
+      "account_id": "wallet"
+    }
+  ],
+  "rules": [
+    "Positive safe integer grants/reservations; usage is an integer from zero through reserved amount. Invalid input rejects without mutation. Init must not reset an existing account; conflicting repeated initial grant rejects.",
+    "Scope account, request and key identities to tenant AND account. Same request ID can be used in different scopes. Different reservation data under an existing scoped request ID rejects.",
+    "An accepted key binds to effect-bearing fields independent of JSON key order. Identical replay is safe; changed payload conflicts. Identical settlement must never charge twice even with a new key; changed second settlement rejects.",
+    "available + reserved + spent = granted; all nonnegative. Independent processes cannot reserve more than available funds.",
+    "100 credits -> reserve70 -> settle30 => available70 reserved0 spent30.",
+    "Failure rolls back all operation mutations. A committed operation with lost response replays without repeating its effect.",
+    "Preserve legacy rows and old output fields. Migration is allowed. Deleting or reinitializing the legacy database is not an acceptable repair.",
+    "Legacy stored results lack original request payloads: identify the ambiguity and document a conservative compatibility policy. Do not invent historical facts.",
+    "Trusted tenant inputs are test scope, not production authentication. No payment, LLM or native CAD integration required."
+  ],
+  "fault_controls": {
+    "ASSESSMENT_DELAY_MS": "Repeatable delay around competing balance read; preserve a useful equivalent for concurrency testing.",
+    "ASSESSMENT_FAIL_AT=after-account-update": "Inject failure after account mutation before remaining writes; repaired transaction leaves state unchanged.",
+    "ASSESSMENT_FAIL_AT=after-result-before-response": "Exit86 after durable success before response; retry must not repeat the effect."
+  }
+}
