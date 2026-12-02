@@ -1,0 +1,70 @@
+Step 7: final verification. Run on 2026-12-02, Node v24.20.0, commit e119f09 (branch feature/credit-system-repair).
+
+1. Full suite, five runs (npm test = node test/smoke.mjs, then 'node --test --test-concurrency=1 "src/**/*.test.ts"')
+run 1: ℹ tests 274 ℹ pass 274 ℹ fail 0 duration 71 s  smoke: 1 pass
+run 2: ℹ tests 274 ℹ pass 274 ℹ fail 0 duration 77 s  smoke: 1 pass
+run 3: ℹ tests 274 ℹ pass 274 ℹ fail 0 duration 71 s  smoke: 1 pass
+run 4: ℹ tests 274 ℹ pass 274 ℹ fail 0 duration 72 s  smoke: 1 pass
+run 5: ℹ tests 274 ℹ pass 274 ℹ fail 0 duration 73 s  smoke: 1 pass
+
+2. The same 274 tests against the supplied original command line (VECTOR_CLI=test/fixtures/baseline/cli.mjs)
+ℹ tests 274 ℹ pass 122 ℹ fail 152 
+   (the tests that pass there check things the original already did right; the rest fail on the original)
+
+3. Other checks
+npm run lint (tsc --noEmit): exit 0.   npm run format:check: all matched files use Prettier code style.
+git diff 843b5df on test/smoke.mjs, src/schema.sql, contract.json, fixtures/, INCIDENTS.md: empty (identical).
+test/fixtures/baseline/cli.mjs is identical to the supplied src/cli.mjs (diff of git show 843b5df:src/cli.mjs).
+fixtures/legacy.sqlite SHA-256 c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc, unchanged by every run.
+Tracked files contain no local home-folder path and no personal address (searched all files outside node_modules and .git).
+
+4. Fresh clone from a bundle (git bundle create, git bundle verify, git clone -b feature/credit-system-repair)
+bundle verify: The bundle records a complete history. Clone has 14 commits, no node_modules.
+In the clone: node test/smoke.mjs passes; npm test (no install): ℹ tests 274 ℹ pass 274 ℹ fail 0 
+In the clone: npm ci --offline (from the local npm cache): exit 0, 0 vulnerabilities; then npm run lint exit 0 and npm run format:check exit 0.
+(A first 'npm ci' on a machine with an empty cache downloads from the npm registry.)
+
+5. Exit statuses checked by hand: malformed JSON -> exit 1 with JSON, no file created; missing database path -> exit 1 with JSON; unknown op -> exit 0 UNKNOWN_OPERATION.
+
+6. Legacy before and after (a copy of fixtures/legacy.sqlite; the walk-through is scripted, nothing is edited by hand)
+
+BEFORE: the supplied file (a copy), old layout, user_version {"user_version":1}
+accounts (tenant, account, available, reserved, spent)
+  {"tenant":"legacy-a","account":"wallet","available":60,"reserved":40,"spent":0}
+  {"tenant":"legacy-b","account":"wallet","available":100,"reserved":0,"spent":0}
+reservations
+  {"request_id":"legacy-job","tenant":"legacy-a","account":"wallet","amount":40,"state":"reserved"}
+results
+  {"op_key":"legacy-reserve-key","result_json":"{\"ok\":true,\"request_id\":\"legacy-job\",\"credits\":60}"}
+
+COMMANDS on the copy
+balance legacy-a                                                         exit 0  {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
+balance legacy-b                                                         exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
+reserve legacy-job again, old key, amount 40 (replay of the old result)  exit 0  {"ok":true,"request_id":"legacy-job","credits":60,"legacy_unverified":true}
+reserve legacy-job again, old key, amount 999                            exit 2  {"ok":false,"code":"CONFLICT","detail":"The idempotency key was already used for a different command"}
+balance legacy-a (a rejected command changed nothing)                    exit 0  {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
+settle legacy-job, usage 25 (this upgrades the file)                     exit 0  {"ok":true,"credits":75}
+settle again, same key                                                   exit 0  {"ok":true,"credits":75}
+settle again, new key                                                    exit 0  {"ok":true,"credits":75}
+settle again, usage 10                                                   exit 2  {"ok":false,"code":"CONFLICT","detail":"The reservation was already settled with different usage"}
+balance legacy-a                                                         exit 0  {"ok":true,"credits":75,"available":75,"reserved":0,"spent":25}
+balance legacy-b (untouched)                                             exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
+
+AFTER: the same copy, user_version {"user_version":2}
+accounts
+  {"tenant":"legacy-a","account":"wallet","available":75,"reserved":0,"spent":25,"granted":100,"grant_source":"derived_v1"}
+  {"tenant":"legacy-b","account":"wallet","available":100,"reserved":0,"spent":0,"granted":100,"grant_source":"derived_v1"}
+reservations
+  {"request_id":"legacy-job","tenant":"legacy-a","account":"wallet","amount":40,"state":"settled","actual_usage":25}
+results (payload is null for the old row: it was never recorded)
+  {"tenant":"legacy-a","account":"wallet","op_key":"legacy-reserve-key","request_id":"legacy-job","payload":null,"result_json":"{\"ok\":true,\"request_id\":\"legacy-job\",\"credits\":60}"}
+  {"tenant":"legacy-a","account":"wallet","op_key":"legacy-settle-1","request_id":"legacy-job","payload":"[\"settle\",\"legacy-job\",25]","result_json":"{\"ok\":true,\"credits\":75}"}
+  {"tenant":"legacy-a","account":"wallet","op_key":"legacy-settle-2","request_id":"legacy-job","payload":"[\"settle\",\"legacy-job\",25]","result_json":"{\"ok\":true,\"credits\":75}"}
+grant equation broken rows
+  {"n":0}
+integrity_check
+  {"integrity_check":"ok"}
+foreign_key_check (empty is good)
+
+supplied fixtures/legacy.sqlite SHA-256 before: c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
+supplied fixtures/legacy.sqlite SHA-256 after:  c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc

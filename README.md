@@ -1,12 +1,112 @@
-# Vector platform repair sample
+# Vector platform repair
 
-## Start
-1. Extract the starter ZIP to a new working folder.
-2. Use Node.js 24 or later. Run `node test/smoke.mjs` from the extracted folder.
-3. Read `contract.json`, `INCIDENTS.md` and the assessment PDF. The green smoke test is deliberately incomplete.
-4. Copy `fixtures/legacy.sqlite` before testing. Run `node src/cli.mjs path/to/test.sqlite` and pass one JSON command on stdin; examples are in `contract.json`.
-5. Keep the supplied baseline. You may initialize Git in the extracted folder and commit it, or restore the supplied history into a new folder with `git clone baseline.bundle work`.
+A repaired credit system: a Node.js command line over one SQLite file. It reads one JSON command on standard input and
+prints one JSON result. The command contract, the `credits` output field and `fixtures/legacy.sqlite` are preserved.
+The original code is kept in `test/fixtures/baseline/` so the tests can run against it.
 
-## Deliver
-Repair the existing system and add regression tests. Preserve its CLI contract, durable financial state and smoke assertions. Record a brief diagnosis, reproduced failure and evidence for the repair. Do not manufacture intermediate steps.
-Reply to the assessment email with a source ZIP or repository link, Git history or bundle, run/test commands, actual results and a concise decision note. If using AI, include a shared link to the task conversation or execution. See the PDF for the submission deadline and short follow-up.
+Diagnosis, the decisions and the limits are in [docs/decision-note.md](docs/decision-note.md). Every claim here has
+output behind it in [docs/evidence/](docs/evidence/) and [docs/investigation/](docs/investigation/).
+
+## Run
+
+Needs Node.js 24 or later. There is no build step and no runtime dependency.
+
+```bash
+cp fixtures/legacy.sqlite /tmp/try.sqlite
+echo '{"op":"balance","tenant_id":"legacy-a","account_id":"wallet"}' | node src/cli.mjs /tmp/try.sqlite
+```
+
+| Command | Needs | Answer |
+|---|---|---|
+| `init` | `tenant_id`, `account_id`, `credits` (whole number, at least 1) | `{ok, credits}`. Repeating the same grant answers the current balance; another grant is `CONFLICT` |
+| `balance` | `tenant_id`, `account_id` | `{ok, credits, available, reserved, spent}`, or `NOT_FOUND`. Never writes |
+| `reserve` | scope, `request_id`, `idempotency_key`, `amount` (at least 1) | `{ok, request_id, credits}`, or `INSUFFICIENT` |
+| `settle` | scope, `request_id`, `actual_usage` (0 up to the reserved amount); `idempotency_key` optional | `{ok, credits}` |
+
+Request IDs and keys belong to one tenant and account. A repeat of a command returns the stored answer and charges
+nothing; the same key or request ID with other data is `CONFLICT`. IDs and keys are non-empty text; amounts are whole
+numbers (`10.0` and `1e1` count, `10.5` and `10.0000000000000001` do not).
+
+| Outcome | `code` | Exit |
+|---|---|---|
+| Success | none | 0 |
+| Nothing to do | `NOT_FOUND`, `INSUFFICIENT`, `UNKNOWN_OPERATION` | 0 |
+| Rejected | `INVALID_INPUT`, `CONFLICT`, `UNVERIFIABLE` | 2 |
+| Database busy for 10 s, upgrade refused, newer database | `BUSY`, `MIGRATION_REFUSED`, `SCHEMA_UNSUPPORTED` | 2 |
+| Other failure | `ERROR` with `detail` | 2 |
+| Unreadable JSON, no database path, file cannot be opened | `INVALID_INPUT` or `ERROR` | 1 |
+| Committed, then the response was lost (fault control below) | none | 86 |
+
+A rejected command changes nothing, not even the database version. Fault controls for tests: `ASSESSMENT_DELAY_MS` (pause
+before the update in `reserve` and `settle`) and `ASSESSMENT_FAIL_AT=after-account-update` or
+`after-result-before-response` (exit 86 after the commit; retrying must not repeat the effect).
+
+## Test
+
+```bash
+npm test                   # smoke test, then 274 tests, about 75 seconds, no install needed
+npm ci                     # only for the next two; downloads from the npm registry
+npm run lint               # tsc --noEmit
+npm run format:check       # Prettier: 4 spaces, double quotes, 120 columns
+VECTOR_CLI=$PWD/test/fixtures/baseline/cli.mjs node --test --test-concurrency=1 "src/**/*.test.ts"   # the original: 152 fail
+```
+
+Tests start the command line as separate processes on temporary databases, so they check what a caller sees. They sit
+beside the code in `test/` folders: `*.unit.test.ts` (input rules) and `*.integ.test.ts`. Latest results:
+[docs/evidence/step7-final-verification.txt](docs/evidence/step7-final-verification.txt).
+
+## Upgrading an existing database
+
+The first accepted changing command (`init`, `reserve` or `settle`) upgrades an old database in place, inside its own
+transaction. `balance` and rejected commands never do. The upgrade stores each account's grant, scopes keys and request
+IDs to tenant and account, adds foreign keys and `CHECK` rules, and installs triggers that stop the old command line
+from writing. It is one-way.
+
+1. Stop every old process. Do not run the old command line against an upgraded file: it can no longer write, but its
+   reads can be wrong.
+2. With nothing writing, back up: `sqlite3 live.sqlite "VACUUM INTO 'backup.sqlite'"`, or copy the file together with
+   any `-journal` or `-wal` file. Check `PRAGMA integrity_check` on the backup.
+3. Rehearse on a copy. Record `balance` for each account.
+4. Run the first changing command on the real file, for example an `init` that repeats an existing grant.
+5. Check `PRAGMA user_version` is `2`, `PRAGMA foreign_key_check` is empty, and balances match step 3.
+
+**Rollback:** stop the program and restore the backup. Writes made after the upgrade are lost.
+
+**A database the upgrade refuses** answers every write with `MIGRATION_REFUSED` and a `detail` naming the rule, changes
+nothing and still answers `balance`. This stops writes for all tenants in that file until the data is fixed on a copy.
+It happens for a balance that is negative, fractional, text or above 9007199254740991, a total above that,
+`reserved` or `spent` that does not match the reservations, a result that is not JSON or names no reservation, an
+unknown column, index or trigger, a failed integrity check, an ID that is empty or not text, or another table, view or
+trigger that depends on the credit tables. These queries (run with `sqlite3` on a copy) find the common ones; each
+should return nothing:
+
+```sql
+SELECT tenant, account FROM accounts WHERE typeof(tenant) <> 'text' OR typeof(account) <> 'text' OR tenant = '' OR account = '';
+SELECT request_id, tenant, account FROM reservations WHERE typeof(request_id) <> 'text' OR typeof(tenant) <> 'text' OR typeof(account) <> 'text' OR request_id = '' OR tenant = '' OR account = '';
+SELECT type, name FROM sqlite_schema WHERE name NOT IN ('accounts','reservations','results') AND tbl_name NOT IN ('accounts','reservations','results') AND (lower(sql) LIKE '%accounts%' OR lower(sql) LIKE '%reservations%' OR lower(sql) LIKE '%results%');
+SELECT a.tenant, a.account, a.reserved, (SELECT total(amount) FROM reservations r WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'reserved') AS open_reservations FROM accounts a WHERE a.reserved <> open_reservations;
+SELECT a.tenant, a.account, a.spent, (SELECT total(amount) FROM reservations r WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'settled') AS settled FROM accounts a WHERE a.spent > settled;
+```
+
+A reservation made with a numeric `request_id` is stored as text such as `5.0`; settle it with the string `"5.0"`.
+
+## Code
+
+`src/cli.mjs` starts `src/app.ts`. A command goes controller (checks input) to service (rules, one transaction) to repo
+(one SQL statement per method), with `infra/` for the connection, the migration and the fault controls. It follows the
+layer, naming and error conventions of the author's Express boilerplate, as far as a command line allows: refusals are
+exceptions carrying a code and an exit status, and one handler turns them into output. Differences: `as const` objects
+instead of `enum`, explicit fields instead of constructor parameter properties, `.ts` import extensions, synchronous
+layers (`node:sqlite` is synchronous), and no ORM.
+
+## Tooling and limits
+
+- TypeScript runs through Node's type stripping, so there is no build step. Tested on Node 24.20.0 only; 24.0 to 24.2
+  print an experimental warning on standard error. `typescript`, `@types/node` and `prettier` are development-only,
+  locked in `package-lock.json` (npm ships with Node).
+- The original `src/cli.mjs` was repaired first in JavaScript (steps 1 and 2 in the history), then ported, so each change
+  is visible on its own.
+- The overlap tests rely on a 1000 ms delay against a process start gap of roughly 10 ms, so they are timing-based,
+  though not flaky in the recorded runs. The lock-timeout test waits the real 10.5 s.
+- No test covers power loss, other operating systems or network filesystems. Throughput is untested.
+- One writer at a time per database file. Tenant IDs are trusted input, not authentication.
