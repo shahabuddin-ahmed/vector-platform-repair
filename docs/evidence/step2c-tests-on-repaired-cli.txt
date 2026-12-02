@@ -1,0 +1,39 @@
+Step 2c: the same tests, run against the repaired src/cli.mjs (BEGIN IMMEDIATE, rollback, BUSY).
+node v24.20.0 | HEAD b138504 plus uncommitted src/cli.mjs change | 2026-12-02 07:54 UTC
+Only src/cli.mjs differs from the baseline; src/schema.sql, test/smoke.mjs, contract.json and fixtures are unchanged.
+The only edit to this output: the repository folder is shown as <repo>.
+
+$ npm test
+
+> test
+> node test/smoke.mjs && node --test --test-concurrency=1 "src/**/*.test.ts"
+
+Happy path smoke passed. This is not a release acceptance suite.
+▶ failed and interrupted commands
+  ✔ undoes a reserve that fails after the account update (187.36725ms)
+  ✔ undoes a settle that fails after the account update (222.742084ms)
+  ✔ undoes a reserve whose result cannot be stored (187.414ms)
+  ✔ keeps a reserve whose response is lost, and answers the retry without charging again (183.716292ms)
+  ✔ keeps a settle whose response is lost (144.605583ms)
+  ✔ leaves nothing behind when a process is killed during a command (687.247958ms)
+  ✔ answers BUSY, and changes nothing, when another writer holds the lock past the timeout (10737.869ms)
+✔ failed and interrupted commands (12352.00025ms)
+▶ competing commands
+  ✔ lets only one of two processes reserve 70 of 100 credits (1246.222083ms)
+  ✔ lets only one of ten processes reserve 70 of 100 credits (1357.417375ms)
+  ✔ queues ten processes that each hold the database for 200 ms (2356.4505ms)
+  ✔ charges once when the same command arrives twice at once (1226.754ms)
+  ✔ answers a balance read with the committed state while a write is paused (1141.342041ms)
+✔ competing commands (7329.175917ms)
+▶ first commands on a new database
+  ✔ lets eight processes initialise the same account at once (70.507083ms)
+✔ first commands on a new database (70.657375ms)
+ℹ tests 13
+ℹ suites 3
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19910.446125
+exit status: 0

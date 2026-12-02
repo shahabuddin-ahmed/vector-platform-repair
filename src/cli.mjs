@@ -5,7 +5,6 @@ if(!dbPath) throw new Error('Usage: node src/cli.mjs <db-path>; JSON command on 
 const cmd=JSON.parse(readFileSync(0,'utf8'));
 const db=new DatabaseSync(dbPath);
 db.exec('PRAGMA busy_timeout=10000');
-db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
 const readAccount=(t,a)=>db.prepare('SELECT * FROM accounts WHERE tenant=? AND account=?').get(t,a);
 function injected(point){if(process.env.ASSESSMENT_FAIL_AT===point)throw new Error('INJECTED_FAILURE:'+point)}
 function pause(){const ms=Number(process.env.ASSESSMENT_DELAY_MS||0);if(ms>0)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms)}
@@ -43,8 +42,21 @@ function run(c){
  }
  return {ok:false,code:'UNKNOWN_OPERATION'};
 }
+// One transaction per changing command. BEGIN IMMEDIATE takes the write lock before the first read, so two commands
+// cannot both read the same balance. Any error undoes everything; the commit comes before the response is sent.
+function inTransaction(work){
+ db.exec('BEGIN IMMEDIATE');
+ try{const result=work();db.exec('COMMIT');return result}
+ catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+}
 try{
- const result=run(cmd);
+ // Inside the try, so a lock timeout while creating the tables is answered as BUSY too
+ db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+ const result=['init','reserve','settle'].includes(cmd.op)?inTransaction(()=>run(cmd)):run(cmd);
  if(process.env.ASSESSMENT_FAIL_AT==='after-result-before-response'&&result.ok&&['reserve','settle'].includes(cmd.op)){db.close();process.exit(86)}
  console.log(JSON.stringify(result));db.close();
-}catch(e){console.log(JSON.stringify({ok:false,code:'ERROR',detail:e.message}));try{db.close()}catch{}process.exitCode=2}
+}catch(e){
+ // errcode 5 is SQLITE_BUSY: the lock was not free within busy_timeout
+ console.log(JSON.stringify((e.errcode&255)===5?{ok:false,code:'BUSY'}:{ok:false,code:'ERROR',detail:e.message}));
+ try{db.close()}catch{}process.exitCode=2
+}
