@@ -26,9 +26,12 @@ In the clone: npm ci --offline (from the local npm cache): exit 0, 0 vulnerabili
 
 5. Exit statuses checked by hand: malformed JSON -> exit 1 with JSON, no file created; missing database path -> exit 1 with JSON; unknown op -> exit 0 UNKNOWN_OPERATION.
 
-6. Legacy before and after (a copy of fixtures/legacy.sqlite; the walk-through is scripted, nothing is edited by hand)
+6. Legacy before and after, on a copy of fixtures/legacy.sqlite (scripted, nothing edited by hand).
+   Corrected 2 December: the first version of this transcript said the settlement upgraded the file. It is the first
+   accepted changing command that upgrades it, here the replay of the old reserve, before any settlement. Both wallets are
+   recorded immediately before (A) and after (C) the upgrade, and the settlement comes after (D).
 
-BEFORE: the supplied file (a copy), old layout, user_version {"user_version":1}
+A. BEFORE the upgrade: a copy of the supplied file, old layout, user_version 1, file SHA-256 c98d74ceae6f
 accounts (tenant, account, available, reserved, spent)
   {"tenant":"legacy-a","account":"wallet","available":60,"reserved":40,"spent":0}
   {"tenant":"legacy-b","account":"wallet","available":100,"reserved":0,"spent":0}
@@ -36,35 +39,48 @@ reservations
   {"request_id":"legacy-job","tenant":"legacy-a","account":"wallet","amount":40,"state":"reserved"}
 results
   {"op_key":"legacy-reserve-key","result_json":"{\"ok\":true,\"request_id\":\"legacy-job\",\"credits\":60}"}
+balance legacy-a                                                   exit 0  {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
+balance legacy-b                                                   exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
 
-COMMANDS on the copy
-balance legacy-a                                                         exit 0  {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
-balance legacy-b                                                         exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
-reserve legacy-job again, old key, amount 40 (replay of the old result)  exit 0  {"ok":true,"request_id":"legacy-job","credits":60,"legacy_unverified":true}
-reserve legacy-job again, old key, amount 999                            exit 2  {"ok":false,"code":"CONFLICT","detail":"The idempotency key was already used for a different command"}
-balance legacy-a (a rejected command changed nothing)                    exit 0  {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
-settle legacy-job, usage 25 (this upgrades the file)                     exit 0  {"ok":true,"credits":75}
-settle again, same key                                                   exit 0  {"ok":true,"credits":75}
-settle again, new key                                                    exit 0  {"ok":true,"credits":75}
-settle again, usage 10                                                   exit 2  {"ok":false,"code":"CONFLICT","detail":"The reservation was already settled with different usage"}
-balance legacy-a                                                         exit 0  {"ok":true,"credits":75,"available":75,"reserved":0,"spent":25}
-balance legacy-b (untouched)                                             exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
+B. A command that is rejected does not upgrade the file
+reserve legacy-job, old key, amount 999                            exit 2  {"ok":false,"code":"CONFLICT","detail":"The idempotency key was already used for a different command"}
+   user_version 1, file byte-identical: true
 
-AFTER: the same copy, user_version {"user_version":2}
-accounts
+C. The first accepted changing command upgrades the file: here the replay of the old reserve, before any settlement
+   user_version immediately before: 1
+reserve legacy-job, old key, amount 40 (replay of the old result)  exit 0  {"ok":true,"request_id":"legacy-job","credits":60,"legacy_unverified":true}
+   user_version immediately after:  2
+balance legacy-a                                                   exit 0  {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
+balance legacy-b                                                   exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
+accounts after the upgrade, before any settlement
+  {"tenant":"legacy-a","account":"wallet","available":60,"reserved":40,"spent":0,"granted":100,"grant_source":"derived_v1"}
+  {"tenant":"legacy-b","account":"wallet","available":100,"reserved":0,"spent":0,"granted":100,"grant_source":"derived_v1"}
+reservations
+  {"request_id":"legacy-job","tenant":"legacy-a","account":"wallet","amount":40,"state":"reserved","actual_usage":null}
+results (still one row; payload is null because the old command line never recorded it)
+  {"tenant":"legacy-a","account":"wallet","op_key":"legacy-reserve-key","request_id":"legacy-job","payload":null,"result_json":"{\"ok\":true,\"request_id\":\"legacy-job\",\"credits\":60}"}
+
+D. Settling the old reservation
+settle legacy-job, usage 25                                        exit 0  {"ok":true,"credits":75}
+settle again, same key                                             exit 0  {"ok":true,"credits":75}
+settle again, new key                                              exit 0  {"ok":true,"credits":75}
+settle again, usage 10                                             exit 2  {"ok":false,"code":"CONFLICT","detail":"The reservation was already settled with different usage"}
+balance legacy-a                                                   exit 0  {"ok":true,"credits":75,"available":75,"reserved":0,"spent":25}
+balance legacy-b                                                   exit 0  {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
+accounts at the end
   {"tenant":"legacy-a","account":"wallet","available":75,"reserved":0,"spent":25,"granted":100,"grant_source":"derived_v1"}
   {"tenant":"legacy-b","account":"wallet","available":100,"reserved":0,"spent":0,"granted":100,"grant_source":"derived_v1"}
 reservations
   {"request_id":"legacy-job","tenant":"legacy-a","account":"wallet","amount":40,"state":"settled","actual_usage":25}
-results (payload is null for the old row: it was never recorded)
+results
   {"tenant":"legacy-a","account":"wallet","op_key":"legacy-reserve-key","request_id":"legacy-job","payload":null,"result_json":"{\"ok\":true,\"request_id\":\"legacy-job\",\"credits\":60}"}
   {"tenant":"legacy-a","account":"wallet","op_key":"legacy-settle-1","request_id":"legacy-job","payload":"[\"settle\",\"legacy-job\",25]","result_json":"{\"ok\":true,\"credits\":75}"}
   {"tenant":"legacy-a","account":"wallet","op_key":"legacy-settle-2","request_id":"legacy-job","payload":"[\"settle\",\"legacy-job\",25]","result_json":"{\"ok\":true,\"credits\":75}"}
-grant equation broken rows
+rows where available + reserved + spent <> granted
   {"n":0}
 integrity_check
   {"integrity_check":"ok"}
-foreign_key_check (empty is good)
+foreign_key_check (no rows is good)
 
 supplied fixtures/legacy.sqlite SHA-256 before: c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
 supplied fixtures/legacy.sqlite SHA-256 after:  c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
