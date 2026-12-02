@@ -1,6 +1,6 @@
 # Decision note
 
-Repair of the supplied credit system (baseline `843b5df`). Detail: `docs/investigation/FINDINGS.md`; outputs: `docs/evidence/`.
+Repair of the supplied credit system (baseline `843b5df`). Detail: `docs/investigation/FINDINGS.md`, `docs/evidence/`.
 
 ## Diagnosis, by priority
 Of 44 probes, 37 showed a defect, six held on weak guarantees, and one (`V16`, settle without a key) is allowed by the
@@ -19,7 +19,7 @@ available -40, reserved 140 (20 of 20 repeats). The regression test fails on the
   answers `BUSY`. Tests: ten reserves of 70 at once give exactly one success; ten of 10 with a 200 ms delay take at least
   2000 ms, so they queued. Every refusal rolls back: a rejected command leaves the file byte-identical.
 - **In-place, one-way upgrade** inside the first accepted changing command. The books-balance rule is at
-  `src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts:93`:
+  `src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts:101`:
   `CHECK(available + reserved + spent = granted)`. Checks run in SQLite in exact 64-bit integers. Two triggers fence
   writes, so the old command line fails after the upgrade; without them it still changed data.
 - **Idempotency:** a key stores its payload. The same payload replays the stored answer; another is `CONFLICT`. The same
@@ -31,16 +31,17 @@ available -40, reserved 140 (20 of 20 repeats). The regression test fails on the
 ## Legacy data
 *Can infer:* the stored result belongs to `legacy-job` and its account; `credits: 60` agrees with the balance. *Cannot
 infer:* the original payload (so the amount), the original grant, or any history. The policy invents nothing: a grant is
-`available + reserved + spent`, marked `derived_v1`. An old result replays only for its own reservation, scope and
-amount, validated first and marked `legacy_unverified`; a mismatch is `CONFLICT`; damaged or ambiguous text, or a
-reservation settled before usage was recorded, is `UNVERIFIABLE`. Damaged data is refused at the upgrade with the rule
-named and the file unchanged. Evidence (`docs/evidence/step7-final-verification.txt`): the wallets read 60/40/0 and 100/0/0
-immediately before and after the upgrade, which the first accepted command (the old-result replay) performs; settling 25
-then gives 75/0/25; the supplied file's hash is unchanged.
+`available + reserved + spent`, marked `derived_v1` (the original's updates never change that sum). An old result
+replays only for its own reservation, scope and amount, validated first and marked `legacy_unverified`; a mismatch is
+`CONFLICT`; damaged or ambiguous text, or a reservation settled before usage was recorded, is `UNVERIFIABLE`. Damaged
+data is refused at the upgrade with the rule named and the file unchanged. Evidence
+(`docs/evidence/step7-final-verification.txt`): the wallets read 60/40/0 and 100/0/0 before and after the upgrade, which
+the first accepted command (the old-result replay) performs; settling 25 then gives 75/0/25; the supplied file's hash is
+unchanged.
 
 ## Reviews and limits
-Two independent reviews changed the work; the second found three defects, each reproduced before its fix (rows of other
-tables deleted by the upgrade, stranded reservations, rounded fractions). Not covered: throughput, power loss, other
+Independent reviews changed the work: three defects, each reproduced before its fix (rows of other tables deleted by the
+upgrade, stranded reservations, rounded fractions), then numeric request IDs that refused the upgrade. Not covered: throughput, power loss, other
 operating systems, network filesystems. Overlap tests are timing-based. A past error such as a negative usage hidden by
 other spending cannot be detected. Tenant IDs are trusted input. A refused database blocks every tenant in it. Node
 24.20.0 only.

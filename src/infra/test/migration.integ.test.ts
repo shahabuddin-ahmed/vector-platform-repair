@@ -14,6 +14,7 @@ import {
     runBaselineCommand,
     runCommand,
     tamper,
+    TEST_ACCOUNT,
     versionOf,
     type TestDatabase,
 } from "./test-database.ts";
@@ -372,6 +373,15 @@ describe("legacy databases the upgrade must not touch", () => {
             "index or trigger",
         ],
         ["a column nobody knows", "ALTER TABLE accounts ADD COLUMN note TEXT", "columns"],
+        // The original stores the number 5 as the text '5.0'. A result that says 5 for a reservation stored as '5'
+        // was not made by it, so no one can say which reservation it belongs to.
+        [
+            "a result that names a number for a reservation the original could not have stored under it",
+            `INSERT INTO accounts VALUES('legacy-c', 'wallet', 0, 10, 0);
+            INSERT INTO reservations VALUES('5', 'legacy-c', 'wallet', 10, 'reserved');
+            INSERT INTO results VALUES('kx', '{"ok":true,"request_id":5,"credits":0}')`,
+            "belongs to no reservation",
+        ],
         // The upgrade drops and rebuilds the old tables, so anything that depends on them would lose data or break
         [
             "another table that deletes its rows with an account",
@@ -524,7 +534,7 @@ describe("old data that looks odd but is valid", () => {
         INSERT INTO accounts VALUES('text-decimal','wallet','100.0','0','0');
         INSERT INTO accounts VALUES('limit','wallet',${MAX},0,0);
         INSERT INTO accounts VALUES('numeric','wallet',7,3,0);
-        INSERT INTO reservations VALUES(5,'numeric','wallet',3,'reserved');
+        INSERT INTO reservations VALUES('5.0','numeric','wallet',3,'reserved');
         INSERT INTO results VALUES('k-numeric','{"ok":true,"request_id":5,"credits":7}');
         INSERT INTO accounts VALUES('many','wallet',7199254740991,9000000000000000,0);
         ${manyReservations}`;
@@ -567,10 +577,10 @@ describe("old data that looks odd but is valid", () => {
         assert.deepEqual(
             rowsOf(
                 database.path,
-                "SELECT op_key, tenant, request_id FROM results WHERE request_id IN ('zero', '5', 'settled-unknown') ORDER BY 3"
+                "SELECT op_key, tenant, request_id FROM results WHERE request_id IN ('zero', '5.0', 'settled-unknown') ORDER BY 3"
             ),
             [
-                { op_key: "k-numeric", tenant: "numeric", request_id: "5" },
+                { op_key: "k-numeric", tenant: "numeric", request_id: "5.0" },
                 { op_key: "k-settled", tenant: "legacy-b", request_id: "settled-unknown" },
                 { op_key: null, tenant: "legacy-b", request_id: "zero" },
             ]
@@ -662,6 +672,88 @@ describe("old data that looks odd but is valid", () => {
                     { tenant: "many", granted: MAX, grant_source: "derived_v1" },
                 ],
                 brokenEquation: [{ n: 0 }],
+            }
+        );
+    });
+});
+
+describe("reservations the original command line made with a number as the request ID", () => {
+    let database: TestDatabase;
+
+    beforeEach(async () => {
+        database = createTestDatabase();
+        await runBaselineCommand(database.path, { op: "init", ...TEST_ACCOUNT, credits: 100 });
+    });
+
+    afterEach(() => database.remove());
+
+    const oldReserve = (requestId: string | number, key: string, amount: number) =>
+        runBaselineCommand(database.path, {
+            op: "reserve",
+            ...TEST_ACCOUNT,
+            request_id: requestId,
+            idempotency_key: key,
+            amount,
+        });
+
+    const settle = (requestId: string, usage: number) =>
+        runCommand(database.path, { op: "settle", ...TEST_ACCOUNT, request_id: requestId, actual_usage: usage });
+
+    const idsOf = (sql: string) => rowsOf(database.path, sql).map((row) => Object.values(row));
+
+    it("upgrades the file, and the old result stays attached to its reservation", async () => {
+        await oldReserve(5, "k5", 10);
+        // The original binds a number as a real, so the reservation holds the text 5.0 and the result says 5
+        assert.deepEqual(idsOf("SELECT request_id FROM reservations"), [["5.0"]]);
+        assert.deepEqual(idsOf("SELECT json_type(result_json, '$.request_id') FROM results"), [["integer"]]);
+
+        const accepted = await initNewAccount(database.path);
+        const settled = await settle("5.0", 4);
+
+        assert.deepEqual(
+            {
+                accepted: accepted.output,
+                version: versionOf(database.path),
+                results: idsOf("SELECT op_key, request_id FROM results WHERE payload IS NULL"),
+                settled: settled.output,
+                balance: (await runCommand(database.path, { op: "balance", ...TEST_ACCOUNT })).output,
+            },
+            {
+                accepted: { ok: true, credits: 5 },
+                version: 2,
+                results: [["k5", "5.0"]],
+                settled: { ok: true, credits: 96 },
+                balance: balanceOf(96, 0, 4),
+            }
+        );
+    });
+
+    it("tells apart a reservation made with the number 5 and one made with the text 5", async () => {
+        await oldReserve(5, "k-number", 10);
+        await oldReserve("5", "k-text", 20);
+        assert.deepEqual(idsOf("SELECT request_id FROM reservations ORDER BY 1"), [["5"], ["5.0"]]);
+
+        const accepted = await initNewAccount(database.path);
+        const settledNumber = await settle("5.0", 4);
+        const settledText = await settle("5", 15);
+
+        assert.deepEqual(
+            {
+                accepted: accepted.output,
+                results: idsOf("SELECT op_key, request_id FROM results WHERE payload IS NULL ORDER BY 1"),
+                settledNumber: settledNumber.output,
+                settledText: settledText.output,
+                balance: (await runCommand(database.path, { op: "balance", ...TEST_ACCOUNT })).output,
+            },
+            {
+                accepted: { ok: true, credits: 5 },
+                results: [
+                    ["k-number", "5.0"],
+                    ["k-text", "5"],
+                ],
+                settledNumber: { ok: true, credits: 76 },
+                settledText: { ok: true, credits: 81 },
+                balance: balanceOf(81, 0, 19),
             }
         );
     });

@@ -38,24 +38,26 @@ numbers (`10.0` and `1e1` count, `10.5` and `10.0000000000000001` do not).
 | Committed, then the response was lost (fault control below) | none | 86 |
 
 A rejected command changes nothing, not even the database version. Fault controls for tests: `ASSESSMENT_DELAY_MS` (pause
-before the update in `reserve` and `settle`) and `ASSESSMENT_FAIL_AT=after-account-update` or
-`after-result-before-response` (exit 86 after the commit; retrying must not repeat the effect).
+before the update in `reserve` and `settle`); `ASSESSMENT_FAIL_AT=after-account-update` (the command fails with `ERROR`,
+exit 2, and everything is undone); `ASSESSMENT_FAIL_AT=after-result-before-response` (the command commits, then exits 86
+without answering; retrying must not repeat the effect).
 
 ## Test
 
 ```bash
-npm test                   # smoke test, then 274 tests, about 75 seconds, no install needed
+npm test                   # smoke test, then 278 tests, about 75 seconds, no install needed
 npm run test-unit          # only the input-rule tests (*.unit.test.ts), no database
 npm run test-integ         # only the tests that run the command line (*.integ.test.ts)
 npm ci                     # only for the next two; downloads from the npm registry
 npm run lint               # tsc --noEmit
 npm run format:check       # Prettier: 4 spaces, double quotes, 120 columns
-VECTOR_CLI=$PWD/test/fixtures/baseline/cli.mjs node --test --test-concurrency=1 "src/**/*.test.ts"   # the original: 152 fail
+VECTOR_CLI=$PWD/test/fixtures/baseline/cli.mjs node --test --test-concurrency=1 "src/**/*.test.ts"   # the original: 156 fail
 ```
 
 Tests start the command line as separate processes on temporary databases, so they check what a caller sees. They sit
-beside the code in `test/` folders: `*.unit.test.ts` (input rules) and `*.integ.test.ts`. Latest results:
-[docs/evidence/step7-final-verification.txt](docs/evidence/step7-final-verification.txt).
+beside the code in `test/` folders: `*.unit.test.ts` (input rules, 94 tests) and `*.integ.test.ts` (184). On the original,
+the 94 unit tests pass because they never start the command line, and 28 of the 184 integration tests pass. Latest results:
+[docs/evidence/review-fixes.txt](docs/evidence/review-fixes.txt) (earlier runs: `step7-final-verification.txt`).
 
 ## Upgrading an existing database
 
@@ -79,8 +81,11 @@ nothing and still answers `balance`. This stops writes for all tenants in that f
 It happens for a balance that is negative, fractional, text or above 9007199254740991, a total above that,
 `reserved` or `spent` that does not match the reservations, a result that is not JSON or names no reservation, an
 unknown column, index or trigger, a failed integrity check, an ID that is empty or not text, or another table, view or
-trigger that depends on the credit tables. These queries (run with `sqlite3` on a copy) find the common ones; each
-should return nothing:
+trigger that depends on the credit tables. A file damaged by the reported incidents, for example a wallet changed by a
+failed write with no reservation, is refused for every tenant until it is fixed on a copy. The check for other tables,
+views and triggers is by text: a view or trigger whose SQL merely mentions `accounts`, `reservations` or `results` is
+refused even if it is unrelated (a plain table is not). These queries (run with `sqlite3` on a copy) find the common
+ones; each should return nothing:
 
 ```sql
 SELECT tenant, account FROM accounts WHERE typeof(tenant) <> 'text' OR typeof(account) <> 'text' OR tenant = '' OR account = '';
@@ -88,9 +93,15 @@ SELECT request_id, tenant, account FROM reservations WHERE typeof(request_id) <>
 SELECT type, name FROM sqlite_schema WHERE name NOT IN ('accounts','reservations','results') AND tbl_name NOT IN ('accounts','reservations','results') AND (lower(sql) LIKE '%accounts%' OR lower(sql) LIKE '%reservations%' OR lower(sql) LIKE '%results%');
 SELECT a.tenant, a.account, a.reserved, (SELECT total(amount) FROM reservations r WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'reserved') AS open_reservations FROM accounts a WHERE a.reserved <> open_reservations;
 SELECT a.tenant, a.account, a.spent, (SELECT total(amount) FROM reservations r WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'settled') AS settled FROM accounts a WHERE a.spent > settled;
+SELECT o.op_key, o.result_json FROM results o WHERE NOT json_valid(o.result_json) OR NOT EXISTS (SELECT 1 FROM reservations r WHERE r.request_id = CASE WHEN json_type(o.result_json, '$.request_id') IN ('integer', 'real') THEN CAST(CAST(json_extract(o.result_json, '$.request_id') AS REAL) AS TEXT) ELSE json_extract(o.result_json, '$.request_id') END);
 ```
 
-A reservation made with a numeric `request_id` is stored as text such as `5.0`; settle it with the string `"5.0"`.
+The original stores a number sent as an ID (`tenant_id`, `account_id` or `request_id`) as text such as `5.0`; settle it
+with the string `"5.0"`. A number in a stored result is read the same way, so the number 5 and the text `"5"` name
+different reservations.
+
+After the upgrade a manual `UPDATE` of `accounts` or `reservations` fails with `no such function: credit_writer_v2`.
+To repair a copy by hand, drop the triggers `accounts_writer_fence` and `reservations_writer_fence` first.
 
 ## Code
 
