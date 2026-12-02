@@ -1,0 +1,16 @@
+{
+    "compilerOptions": {
+        // Node runs the .ts files itself by removing the types: tsc only checks them
+        "noEmit": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
+        "allowImportingTsExtensions": true,
+        "target": "esnext",
+        "module": "nodenext",
+        "types": ["node"],
+        "strict": true,
+        "noImplicitReturns": true,
+        "noUncheckedIndexedAccess": true
+    },
+    "include": ["src/**/*.ts"]
+}

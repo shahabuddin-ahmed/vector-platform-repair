@@ -1,0 +1,61 @@
+Step 1: the first regression test, run against the unchanged baseline source.
+node v24.20.0 | HEAD 433f97b plus uncommitted Step 1 files | 2026-11-29 21:43 UTC
+src/cli.mjs and src/schema.sql identical to 843b5df: yes
+The only edit to this output: the repository folder is shown as <repo>.
+
+$ npm test
+
+> test
+> node test/smoke.mjs && node --test --test-concurrency=1 "src/**/*.test.ts"
+
+Happy path smoke passed. This is not a release acceptance suite.
+▶ competing reservations
+  ✖ lets only one of two processes reserve 70 of 100 credits (639.749583ms)
+✖ competing reservations (640.771959ms)
+ℹ tests 1
+ℹ suites 1
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 736.421709
+
+✖ failing tests:
+
+test at src/service/test/concurrency.integ.test.ts:20:5
+✖ lets only one of two processes reserve 70 of 100 credits (639.749583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      answers: [
+  -     '0 INSUFFICIENT',
+        '0 reserved',
+  +     '0 reserved'
+      ],
+      balance: {
+  +     available: -40,
+  +     credits: -40,
+  -     available: 30,
+  -     credits: 30,
+        ok: true,
+  +     reserved: 140,
+  -     reserved: 70,
+        spent: 0
+      }
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/concurrency.integ.test.ts:32:16)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1889:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { answers: [ '0 reserved', '0 reserved' ], balance: { ok: true, credits: -40, available: -40, reserved: 140, spent: 0 } },
+    expected: { answers: [ '0 INSUFFICIENT', '0 reserved' ], balance: { ok: true, credits: 30, available: 30, reserved: 70, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+exit status: 1
