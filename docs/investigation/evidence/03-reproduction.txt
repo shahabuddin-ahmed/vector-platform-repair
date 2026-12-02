@@ -1,0 +1,498 @@
+node v24.20.0 | cli: <scratch>/work/src/cli.mjs
+Each case starts from a fresh database; the accounts shown were initialised with 100 credits.
+
+=== C1  two processes reserve 70 of 100 (delay widens the supplied race window)
+  contract: only one succeeds; available never negative
+  $ ASSESSMENT_DELAY_MS=500 cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":-40}
+  $ ASSESSMENT_DELAY_MS=500 cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r2","idempotency_key":"k2","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r2","credits":30}
+    db accounts     : a/wallet avail=-40 res=140 spent=0
+    db reservations : r1@a/wallet 70 reserved | r2@a/wallet 70 reserved
+    db result keys  : k1, k2
+  verdict : DEFECT REPRODUCED
+
+=== C2  C1 repeated 20 times
+  contract: zero overspends
+    overspent in 20/20 trials
+  verdict : DEFECT REPRODUCED
+
+=== C3  10 processes x 30 trials, NO injected delay (natural timing)
+  contract: at most one 70-credit reservation per wallet
+    invariant broken in 4/30 trials; process errors: {}
+  verdict : DEFECT REPRODUCED
+
+=== C4  the SAME command sent by two processes at once
+  contract: one effect; both get the same result
+  $ ASSESSMENT_DELAY_MS=500 cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":20}
+  $ ASSESSMENT_DELAY_MS=500 cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"UNIQUE constraint failed: reservations.request_id"}
+    db accounts     : a/wallet avail=20 res=80 spent=0
+    db reservations : r1@a/wallet 40 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== C5  8 processes init the same new account x 30 trials, no delay (hypothesis probe)
+  contract: every identical init succeeds
+    failed inits: 5/240 ["UNIQUE constraint failed: accounts.tenant, accounts.account"]
+  verdict : DEFECT REPRODUCED
+
+=== A1  reserve fails after the account update, then is retried
+  contract: failure leaves state unchanged
+  $ ASSESSMENT_FAIL_AT=after-account-update cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"INJECTED_FAILURE:after-account-update"}
+    db accounts     : a/wallet avail=60 res=40 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  retry without the fault:
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":20}
+    db accounts     : a/wallet avail=20 res=80 spent=0
+    db reservations : r1@a/wallet 40 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== A2  settle fails after the account update, then is retried
+  contract: failure leaves state unchanged; retry charges once
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":30}
+  $ ASSESSMENT_FAIL_AT=after-account-update cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"INJECTED_FAILURE:after-account-update"}
+    db accounts     : a/wallet avail=70 res=0 spent=30
+    db reservations : r1@a/wallet 70 reserved
+    db result keys  : k1
+  retry without the fault:
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":110}
+    db accounts     : a/wallet avail=110 res=-70 spent=60
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== A3  write of the stored result fails (trigger added to the TEST database only)
+  contract: whole reserve rolls back; retry works
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"SIMULATED_RESULT_WRITE_FAILURE"}
+    db accounts     : a/wallet avail=60 res=40 spent=0
+    db reservations : r1@a/wallet 40 reserved
+    db result keys  : (none)
+  trigger removed, retry:
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"UNIQUE constraint failed: reservations.request_id"}
+    db accounts     : a/wallet avail=20 res=80 spent=0
+    db reservations : r1@a/wallet 40 reserved
+    db result keys  : (none)
+  verdict : DEFECT REPRODUCED
+
+=== A4  reserve commits, response is lost (exit 86), caller retries
+  contract: retry replays without a second effect
+  $ ASSESSMENT_FAIL_AT=after-result-before-response cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=86 stdout=(empty)
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":60}
+    db accounts     : a/wallet avail=60 res=40 spent=0
+    db reservations : r1@a/wallet 40 reserved
+    db result keys  : k1
+  verdict : holds
+
+=== A5  settle commits, response is lost (exit 86), caller retries
+  contract: retry replays without a second charge
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":30}
+  $ ASSESSMENT_FAIL_AT=after-result-before-response cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=86 stdout=(empty)
+    db accounts     : a/wallet avail=70 res=0 spent=30
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":110}
+    db accounts     : a/wallet avail=110 res=-70 spent=60
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== S1  identical settle sent twice (same key)
+  contract: charged once
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":30}
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":70}
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":110}
+    db accounts     : a/wallet avail=110 res=-70 spent=60
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== S2  second settle with a new key and different usage
+  contract: rejected
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":30}
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":70}
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s2","actual_usage":10}'
+    exit=0 stdout={"ok":true,"credits":130}
+    db accounts     : a/wallet avail=130 res=-70 spent=40
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== S3  double settle while another reservation is open (all balances stay non-negative)
+  contract: open reservations keep their funds
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":40}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":60}
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r2","idempotency_key":"k2","amount":40}'
+    exit=0 stdout={"ok":true,"request_id":"r2","credits":20}
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":40}'
+    exit=0 stdout={"ok":true,"credits":20}
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":40}'
+    exit=0 stdout={"ok":true,"credits":20}
+    db accounts     : a/wallet avail=20 res=0 spent=80
+    db reservations : r1@a/wallet 40 settled | r2@a/wallet 40 reserved
+    db result keys  : k1, k2
+    account reserved=0, open reservations total=40
+  verdict : DEFECT REPRODUCED
+
+=== I1  tenant b reuses tenant a's idempotency key
+  contract: b gets its own reservation, never a's result
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"a-job","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"a-job","credits":30}
+  $ cli <<< '{"op":"reserve","tenant_id":"b","account_id":"wallet","request_id":"b-job","idempotency_key":"k1","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"a-job","credits":30}
+    db accounts     : a/wallet avail=30 res=70 spent=0 | b/wallet avail=100 res=0 spent=0
+    db reservations : a-job@a/wallet 70 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== I2  a tenant with no account replays a's key
+  contract: NOT_FOUND
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"a-job","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"a-job","credits":30}
+  $ cli <<< '{"op":"reserve","tenant_id":"nobody","account_id":"x","request_id":"z","idempotency_key":"k1","amount":1}'
+    exit=0 stdout={"ok":true,"request_id":"a-job","credits":30}
+  verdict : DEFECT REPRODUCED
+
+=== I3  same key, changed payload
+  contract: conflict
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r9","idempotency_key":"k1","amount":99}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+    db accounts     : a/wallet avail=90 res=10 spent=0
+    db reservations : r1@a/wallet 10 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== I4  identical replay with JSON keys reordered
+  contract: same result, one effect
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+  $ cli <<< '{"amount":10,"idempotency_key":"k1","request_id":"r1","account_id":"wallet","tenant_id":"a","op":"reserve"}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+  verdict : holds
+
+=== I5  two tenants use the same request_id
+  contract: both succeed independently
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"job-1","idempotency_key":"ka","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"job-1","credits":90}
+  $ cli <<< '{"op":"reserve","tenant_id":"b","account_id":"wallet","request_id":"job-1","idempotency_key":"kb","amount":10}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"UNIQUE constraint failed: reservations.request_id"}
+    db accounts     : a/wallet avail=90 res=10 spent=0 | b/wallet avail=90 res=10 spent=0
+    db reservations : job-1@a/wallet 10 reserved
+    db result keys  : ka
+  verdict : DEFECT REPRODUCED
+
+=== I6  same scoped request_id, different amount, new key
+  contract: conflict with no mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k2","amount":50}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"UNIQUE constraint failed: reservations.request_id"}
+    db accounts     : a/wallet avail=40 res=60 spent=0
+    db reservations : r1@a/wallet 10 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== I7  same request_id and data, new key
+  contract: no second debit
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k2","amount":10}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"UNIQUE constraint failed: reservations.request_id"}
+    db accounts     : a/wallet avail=80 res=20 spent=0
+    db reservations : r1@a/wallet 10 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== I8  tenant b settles tenant a's reservation
+  contract: NOT_FOUND; neither wallet changes
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"a-job","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"a-job","credits":30}
+  $ cli <<< '{"op":"settle","tenant_id":"b","account_id":"wallet","request_id":"a-job","idempotency_key":"s1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":140}
+    db accounts     : a/wallet avail=30 res=70 spent=0 | b/wallet avail=140 res=-70 spent=30
+    db reservations : a-job@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== I9  a scope with no account settles a's reservation
+  contract: NOT_FOUND; reservation stays open
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"a-job","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"a-job","credits":30}
+  $ cli <<< '{"op":"settle","tenant_id":"nobody","account_id":"x","request_id":"a-job","idempotency_key":"s1","actual_usage":30}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"Cannot read properties of undefined (reading 'available')"}
+    db accounts     : a/wallet avail=30 res=70 spent=0
+    db reservations : a-job@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V1  reserve a negative amount
+  contract: rejected without mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":-50}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":150}
+    db accounts     : a/wallet avail=150 res=-50 spent=0
+    db reservations : r1@a/wallet -50 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V2  reserve zero
+  contract: rejected without mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":0}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":100}
+    db accounts     : a/wallet avail=100 res=0 spent=0
+    db reservations : r1@a/wallet 0 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V3  reserve a fraction
+  contract: rejected without mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":0.5}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":99.5}
+    db accounts     : a/wallet avail=99.5 res=0.5 spent=0
+    db reservations : r1@a/wallet 0.5 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V4  reserve a numeric string
+  contract: rejected without mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":"70"}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":30}
+    db accounts     : a/wallet avail=30 res=70 spent=0
+    db reservations : r1@a/wallet 70 reserved
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V5  settle more than reserved
+  contract: rejected without mutation
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":150}'
+    exit=0 stdout={"ok":true,"credits":-50}
+    db accounts     : a/wallet avail=-50 res=0 spent=150
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V6  settle negative usage
+  contract: rejected without mutation
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":-50}'
+    exit=0 stdout={"ok":true,"credits":150}
+    db accounts     : a/wallet avail=150 res=0 spent=-50
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V7  settle a fraction
+  contract: rejected without mutation
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":0.5}'
+    exit=0 stdout={"ok":true,"credits":99.5}
+    db accounts     : a/wallet avail=99.5 res=0 spent=0.5
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V8  settle with actual_usage missing
+  contract: rejected without mutation
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1"}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"Provided value cannot be bound to SQLite parameter 3."}
+    db accounts     : a/wallet avail=30 res=70 spent=0
+    db reservations : r1@a/wallet 70 reserved
+    db result keys  : k1
+  verdict : holds
+
+=== V9  reserve without an idempotency_key
+  contract: rejected without mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","amount":10}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"Provided value cannot be bound to SQLite parameter 1."}
+    db accounts     : a/wallet avail=100 res=0 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  verdict : holds
+
+=== V15  two reserves with idempotency_key null
+  contract: rejected without mutation
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":null,"amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":90}
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r2","idempotency_key":null,"amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"r2","credits":80}
+    db accounts     : a/wallet avail=80 res=20 spent=0
+    db reservations : r1@a/wallet 10 reserved | r2@a/wallet 10 reserved
+    db result keys  : , 
+  verdict : DEFECT REPRODUCED
+
+=== V16  settle without an idempotency_key
+  contract: rejected without mutation
+  $ cli <<< '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","actual_usage":30}'
+    exit=0 stdout={"ok":true,"credits":70}
+    db accounts     : a/wallet avail=70 res=0 spent=30
+    db reservations : r1@a/wallet 70 settled
+    db result keys  : k1
+  verdict : DEFECT REPRODUCED
+
+=== V10  init negative credits
+  contract: rejected without mutation
+  $ cli <<< '{"op":"init","tenant_id":"a","account_id":"wallet","credits":-5}'
+    exit=0 stdout={"ok":true,"credits":-5}
+    db accounts     : a/wallet avail=-5 res=0 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  verdict : DEFECT REPRODUCED
+
+=== V11  init fractional credits
+  contract: rejected without mutation
+  $ cli <<< '{"op":"init","tenant_id":"a","account_id":"wallet","credits":10.5}'
+    exit=0 stdout={"ok":true,"credits":10.5}
+    db accounts     : a/wallet avail=10.5 res=0 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  verdict : DEFECT REPRODUCED
+
+=== V12  init text credits
+  contract: rejected without mutation
+  $ cli <<< '{"op":"init","tenant_id":"a","account_id":"wallet","credits":"lots"}'
+    exit=0 stdout={"ok":true,"credits":"lots"}
+    db accounts     : a/wallet avail='lots' res=0 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  verdict : DEFECT REPRODUCED
+
+=== V13  init above Number.MAX_SAFE_INTEGER, then read balance
+  contract: rejected without mutation
+  $ cli <<< '{"op":"init","tenant_id":"a","account_id":"wallet","credits":9007199254740993}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"Value is too large to be represented as a JavaScript number: 9007199254740992"}
+    db accounts     : a/wallet avail=9007199254740992 res=0 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  $ cli <<< '{"op":"balance","tenant_id":"a","account_id":"wallet"}'
+    exit=2 stdout={"ok":false,"code":"ERROR","detail":"Value is too large to be represented as a JavaScript number: 9007199254740992"}
+  verdict : DEFECT REPRODUCED
+
+=== V14  malformed JSON on stdin
+  contract: one JSON result with ok:false
+  $ cli <<< '{"op":'
+    exit=1 stdout=(empty) stderr=SyntaxError: Unexpected end of JSON input
+  verdict : DEFECT REPRODUCED
+
+=== N1  repeat init with the same grant after spending
+  contract: succeeds; no reset
+  $ cli <<< '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}'
+    exit=0 stdout={"ok":true,"request_id":"r1","credits":30}
+  $ cli <<< '{"op":"init","tenant_id":"a","account_id":"wallet","credits":100}'
+    exit=0 stdout={"ok":true,"credits":30}
+    db accounts     : a/wallet avail=30 res=70 spent=0
+    db reservations : r1@a/wallet 70 reserved
+    db result keys  : k1
+  verdict : holds
+
+=== N2  repeat init with a conflicting grant
+  contract: rejected
+  $ cli <<< '{"op":"init","tenant_id":"a","account_id":"wallet","credits":500}'
+    exit=0 stdout={"ok":true,"credits":100}
+    db accounts     : a/wallet avail=100 res=0 spent=0
+    db reservations : (none)
+    db result keys  : (none)
+  verdict : DEFECT REPRODUCED
+
+=== L1  legacy reservation can be settled once (usage 25)
+  contract: available 75, reserved 0, spent 25
+  $ cli <<< '{"op":"balance","tenant_id":"legacy-a","account_id":"wallet"}'
+    exit=0 stdout={"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
+  $ cli <<< '{"op":"settle","tenant_id":"legacy-a","account_id":"wallet","request_id":"legacy-job","idempotency_key":"legacy-settle-1","actual_usage":25}'
+    exit=0 stdout={"ok":true,"credits":75}
+    db accounts     : legacy-a/wallet avail=75 res=0 spent=25 | legacy-b/wallet avail=100 res=0 spent=0
+    db reservations : legacy-job@legacy-a/wallet 40 settled
+    db result keys  : legacy-reserve-key
+  verdict : holds
+
+=== L2  legacy-b replays the legacy key
+  contract: must not receive legacy-a's result
+  $ cli <<< '{"op":"reserve","tenant_id":"legacy-b","account_id":"wallet","request_id":"b-job","idempotency_key":"legacy-reserve-key","amount":10}'
+    exit=0 stdout={"ok":true,"request_id":"legacy-job","credits":60}
+    db accounts     : legacy-a/wallet avail=60 res=40 spent=0 | legacy-b/wallet avail=100 res=0 spent=0
+    db reservations : legacy-job@legacy-a/wallet 40 reserved
+    db result keys  : legacy-reserve-key
+  verdict : DEFECT REPRODUCED
+
+=== L3  legacy key replayed with a contradicting amount
+  contract: conflict
+  $ cli <<< '{"op":"reserve","tenant_id":"legacy-a","account_id":"wallet","request_id":"other-job","idempotency_key":"legacy-reserve-key","amount":999}'
+    exit=0 stdout={"ok":true,"request_id":"legacy-job","credits":60}
+    db accounts     : legacy-a/wallet avail=60 res=40 spent=0 | legacy-b/wallet avail=100 res=0 spent=0
+    db reservations : legacy-job@legacy-a/wallet 40 reserved
+    db result keys  : legacy-reserve-key
+  verdict : DEFECT REPRODUCED
+
+=== L4  legacy-b settles legacy-a's reservation
+  contract: NOT_FOUND; neither wallet changes
+  $ cli <<< '{"op":"settle","tenant_id":"legacy-b","account_id":"wallet","request_id":"legacy-job","idempotency_key":"x","actual_usage":25}'
+    exit=0 stdout={"ok":true,"credits":115}
+    db accounts     : legacy-a/wallet avail=60 res=40 spent=0 | legacy-b/wallet avail=115 res=-40 spent=25
+    db reservations : legacy-job@legacy-a/wallet 40 settled
+    db result keys  : legacy-reserve-key
+  verdict : DEFECT REPRODUCED
+
+=== SUMMARY
+C1   DEFECT REPRODUCED  two processes reserve 70 of 100 (delay widens the supplied race window)
+C2   DEFECT REPRODUCED  C1 repeated 20 times
+C3   DEFECT REPRODUCED  10 processes x 30 trials, NO injected delay (natural timing)
+C4   DEFECT REPRODUCED  the SAME command sent by two processes at once
+C5   DEFECT REPRODUCED  8 processes init the same new account x 30 trials, no delay (hypothesis probe)
+A1   DEFECT REPRODUCED  reserve fails after the account update, then is retried
+A2   DEFECT REPRODUCED  settle fails after the account update, then is retried
+A3   DEFECT REPRODUCED  write of the stored result fails (trigger added to the TEST database only)
+A4   holds              reserve commits, response is lost (exit 86), caller retries
+A5   DEFECT REPRODUCED  settle commits, response is lost (exit 86), caller retries
+S1   DEFECT REPRODUCED  identical settle sent twice (same key)
+S2   DEFECT REPRODUCED  second settle with a new key and different usage
+S3   DEFECT REPRODUCED  double settle while another reservation is open (all balances stay non-negative)
+I1   DEFECT REPRODUCED  tenant b reuses tenant a's idempotency key
+I2   DEFECT REPRODUCED  a tenant with no account replays a's key
+I3   DEFECT REPRODUCED  same key, changed payload
+I4   holds              identical replay with JSON keys reordered
+I5   DEFECT REPRODUCED  two tenants use the same request_id
+I6   DEFECT REPRODUCED  same scoped request_id, different amount, new key
+I7   DEFECT REPRODUCED  same request_id and data, new key
+I8   DEFECT REPRODUCED  tenant b settles tenant a's reservation
+I9   DEFECT REPRODUCED  a scope with no account settles a's reservation
+V1   DEFECT REPRODUCED  reserve a negative amount
+V2   DEFECT REPRODUCED  reserve zero
+V3   DEFECT REPRODUCED  reserve a fraction
+V4   DEFECT REPRODUCED  reserve a numeric string
+V5   DEFECT REPRODUCED  settle more than reserved
+V6   DEFECT REPRODUCED  settle negative usage
+V7   DEFECT REPRODUCED  settle a fraction
+V8   holds              settle with actual_usage missing
+V9   holds              reserve without an idempotency_key
+V15  DEFECT REPRODUCED  two reserves with idempotency_key null
+V16  DEFECT REPRODUCED  settle without an idempotency_key
+V10  DEFECT REPRODUCED  init negative credits
+V11  DEFECT REPRODUCED  init fractional credits
+V12  DEFECT REPRODUCED  init text credits
+V13  DEFECT REPRODUCED  init above Number.MAX_SAFE_INTEGER, then read balance
+V14  DEFECT REPRODUCED  malformed JSON on stdin
+N1   holds              repeat init with the same grant after spending
+N2   DEFECT REPRODUCED  repeat init with a conflicting grant
+L1   holds              legacy reservation can be settled once (usage 25)
+L2   DEFECT REPRODUCED  legacy-b replays the legacy key
+L3   DEFECT REPRODUCED  legacy key replayed with a contradicting amount
+L4   DEFECT REPRODUCED  legacy-b settles legacy-a's reservation
+defects reproduced: 38/44 cases

@@ -1,0 +1,33 @@
+# Stability: three full runs of repro.mjs against the unmodified baseline
+## run 1
+    overspent in 20/20 trials
+    invariant broken in 4/30 trials; process errors: {}
+    failed inits: 5/240 ["UNIQUE constraint failed: accounts.tenant, accounts.account"]
+defects reproduced: 38/44 cases
+## run 2
+    overspent in 20/20 trials
+    invariant broken in 0/30 trials; process errors: {}
+    failed inits: 5/240 ["UNIQUE constraint failed: accounts.tenant, accounts.account"]
+defects reproduced: 37/44 cases
+## run 3
+    overspent in 20/20 trials
+    invariant broken in 3/30 trials; process errors: {}
+    failed inits: 5/240 ["UNIQUE constraint failed: accounts.tenant, accounts.account"]
+defects reproduced: 38/44 cases
+## verdict differences between runs (empty = identical)
+4c4
+< C3   DEFECT REPRODUCED  10 processes x 30 trials, NO injected delay (natural timing)
+---
+> C3   holds              10 processes x 30 trials, NO injected delay (natural timing)
+46c46
+< defects reproduced: 38/44 cases
+---
+> defects reproduced: 37/44 cases
+run1 vs run2 diff exit=1
+run1 vs run3 diff exit=0
+## baseline untouched
+$ git status --porcelain
+$ git diff --stat HEAD
+c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc  fixtures/legacy.sqlite
+d91dddcae8cea5ef7375235216eb36b97acf59fa2048b14620abf088d2fdd94a  src/cli.mjs
+85975715e8ff71300c32809415309e2e542a2d22969b45629baff0584960e7b3  src/schema.sql

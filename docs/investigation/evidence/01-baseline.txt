@@ -1,0 +1,26 @@
+$ date -u
+Sun Nov 29 17:30:56 UTC 2026
+$ node --version
+v24.20.0
+$ shasum -a 256 Vector_Platform_Repair_Starter.zip
+79cb582bcb0bcb1e721aaa86965e5fb1fca0f7088e4e0ba5f5a1165b68258219
+$ git bundle verify baseline.bundle
+<scratch>/zip/baseline.bundle is okay
+The bundle contains these 2 refs:
+843b5dfbd862c4db69875f045bdf627383ce786d refs/heads/master
+843b5dfbd862c4db69875f045bdf627383ce786d HEAD
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1
+$ git clone baseline.bundle work
+$ git log --format='%H %ad %s' --date=iso
+843b5dfbd862c4db69875f045bdf627383ce786d 2026-11-29 07:30:04 +0500 Supplied assessment baseline
+$ git status --porcelain (clean if empty)
+$ diff -r --strip-trailing-cr work zip (excluding .git and bundle)
+diff exit=0
+$ shasum -a 256 legacy.sqlite (zip, bundle clone)
+c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc  zip/fixtures/legacy.sqlite
+c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc  work/fixtures/legacy.sqlite
+$ node test/smoke.mjs
+Happy path smoke passed. This is not a release acceptance suite.
+smoke exit=0
+$ git status --porcelain after smoke

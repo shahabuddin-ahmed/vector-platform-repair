@@ -1,0 +1,102 @@
+# Legacy database verification (all queries run on a copy)
+$ ls fixtures/
+28672 legacy.sqlite
+570 make-legacy.mjs
+$ sqlite3 --version
+3.54.0
+
+sqlite> PRAGMA integrity_check;
+integrity_check
+---------------
+ok
+
+sqlite> PRAGMA user_version;
+user_version
+------------
+           1
+
+sqlite> PRAGMA journal_mode;
+journal_mode
+------------
+delete
+
+sqlite> PRAGMA page_count;
+page_count
+----------
+         7
+
+sqlite> PRAGMA freelist_count;
+freelist_count
+--------------
+             0
+
+sqlite> SELECT name,sql FROM sqlite_master ORDER BY name;
+             name                                                                                                   sql
+-------------------------------  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+accounts                         CREATE TABLE accounts(tenant TEXT NOT NULL,account TEXT NOT NULL,available INTEGER NOT NULL,reserved INTEGER NOT NULL,spent INTEGER NOT NULL,PRIMARY KEY(tenant,account))
+reservations                     CREATE TABLE reservations(request_id TEXT PRIMARY KEY,tenant TEXT NOT NULL,account TEXT NOT NULL,amount INTEGER NOT NULL,state TEXT NOT NULL)
+results                          CREATE TABLE results(op_key TEXT PRIMARY KEY,result_json TEXT NOT NULL)
+sqlite_autoindex_accounts_1
+sqlite_autoindex_reservations_1
+sqlite_autoindex_results_1
+
+sqlite> SELECT rowid,*,typeof(available) t_avail,typeof(reserved) t_res,typeof(spent) t_spent FROM accounts;
+rowid   tenant   account  available  reserved  spent  t_avail   t_res   t_spent
+-----  --------  -------  ---------  --------  -----  -------  -------  -------
+    1  legacy-a  wallet          60        40      0  integer  integer  integer
+    2  legacy-b  wallet         100         0      0  integer  integer  integer
+
+sqlite> SELECT rowid,*,typeof(amount) t_amount FROM reservations;
+rowid  request_id   tenant   account  amount   state    t_amount
+-----  ----------  --------  -------  ------  --------  --------
+    1  legacy-job  legacy-a  wallet       40  reserved  integer
+
+sqlite> SELECT rowid,* FROM results;
+rowid        op_key                           result_json
+-----  ------------------  --------------------------------------------------
+    1  legacy-reserve-key  {"ok":true,"request_id":"legacy-job","credits":60}
+
+## Reconciliation
+sqlite> SELECT a.tenant,a.account,a.available,a.reserved,a.spent,a.available+a.reserved+a.spent AS derived_total,COALESCE(SUM(CASE WHEN r.state='reserved' THEN r.amount END),0) AS open_reservations,a.reserved=COALESCE(SUM(CASE WHEN r.state='reserved' THEN r.amount END),0) AS reserved_matches,min(a.available,a.reserved,a.spent)>=0 AS nonnegative FROM accounts a LEFT JOIN reservations r USING(tenant,account) GROUP BY a.tenant,a.account;
+ tenant   account  available  reserved  spent  derived_total  open_reservations  reserved_matches  nonnegative
+--------  -------  ---------  --------  -----  -------------  -----------------  ----------------  -----------
+legacy-a  wallet          60        40      0            100                 40                 1            1
+legacy-b  wallet         100         0      0            100                  0                 1            1
+
+sqlite> SELECT count(*) AS orphan_reservations FROM reservations r LEFT JOIN accounts a USING(tenant,account) WHERE a.account IS NULL;
+orphan_reservations
+-------------------
+                  0
+
+sqlite> SELECT s.op_key,json_extract(s.result_json,'$.request_id') AS request_id,json_extract(s.result_json,'$.credits') AS result_credits,r.tenant,r.account,r.amount,r.state,a.available AS current_available FROM results s LEFT JOIN reservations r ON r.request_id=json_extract(s.result_json,'$.request_id') LEFT JOIN accounts a ON a.tenant=r.tenant AND a.account=r.account;
+      op_key        request_id  result_credits   tenant   account  amount   state    current_available
+------------------  ----------  --------------  --------  -------  ------  --------  -----------------
+legacy-reserve-key  legacy-job              60  legacy-a  wallet       40  reserved                 60
+
+## Is any request payload or grant record present anywhere in the file?
+$ strings legacy.sqlite | grep -Eic 'amount":|idempotency|tenant_id|actual_usage|"op"'
+0
+$ strings legacy.sqlite | grep 'legacy'
+legacy-bwalletd
+legacy-awallet<(
+legacy-bwallet
+legacy-awallet
+legacy-joblegacy-awallet(reserved
+legacy-job
+1qlegacy-reserve-key{"ok":true,"request_id":"legacy-job","credits":60}
+legacy-reserve-key
+
+## Fixture generator reproduces the same logical content
+$ node fixtures/make-legacy.mjs regenerated.sqlite && diff <(.dump supplied) <(.dump regenerated)
+diff exit=0
+$ user_version regenerated:
+1
+
+## Balance BEFORE repair, through the original CLI (on a copy)
+sha256 before: c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
+stdin : {"op":"balance","tenant_id":"legacy-a","account_id":"wallet"}
+stdout: {"ok":true,"credits":60,"available":60,"reserved":40,"spent":0}
+stdin : {"op":"balance","tenant_id":"legacy-b","account_id":"wallet"}
+stdout: {"ok":true,"credits":100,"available":100,"reserved":0,"spent":0}
+sha256 after : c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
+supplied fixture: c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
