@@ -43,10 +43,11 @@ function run(c){
  return {ok:false,code:'UNKNOWN_OPERATION'};
 }
 // One transaction per changing command. BEGIN IMMEDIATE takes the write lock before the first read, so two commands
-// cannot both read the same balance. Any error undoes everything; the commit comes before the response is sent.
+// cannot both read the same balance. An error or a refusal (ok:false) undoes everything, so a rejected command keeps
+// nothing; the commit of a successful one comes before the response is sent.
 function inTransaction(work){
  db.exec('BEGIN IMMEDIATE');
- try{const result=work();db.exec('COMMIT');return result}
+ try{const result=work();db.exec(result.ok===true?'COMMIT':'ROLLBACK');return result}
  catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 try{

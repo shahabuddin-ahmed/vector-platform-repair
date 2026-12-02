@@ -24,6 +24,8 @@ in the recorded output was edited.
 
 The smoke test passes. Of 44 cases, 38 showed a defect in runs 1 and 3, and 37 in run 2. Six held.
 (An earlier run had 42 cases; V15 and V16 were added after reviewing it. Its output file was overwritten.)
+The recorded output counts V16 as a defect. A later check of the contract changed that; see "Correction: V16" below.
+The saved evidence and `repro.mjs` are unchanged.
 
 ## Reported incidents
 
@@ -53,7 +55,7 @@ The smoke test passes. Of 44 cases, 38 showed a defect in runs 1 and 3, and 37 i
 | R1 | No transaction; each statement commits alone, and reads precede writes without a lock | `cli.mjs:25-33`, `39-42`, `14-15`; no `BEGIN` anywhere | C1-C5, A1-A3, I5-I7 |
 | R2 | Keys and request IDs are global; settle never checks the reservation's owner | `schema.sql:2-3`; `cli.mjs:23`, `37`, `41` | I1, I2, I5, I8, I9, L2, L4 |
 | R3 | A key is not bound to its payload; only the result is stored | `schema.sql:3`; `cli.mjs:23-24`, `33` | I3, L3 |
-| R4 | Settle ignores reservation state and key, and stores no result | `cli.mjs:36-42` | A5, S1-S3, V16 |
+| R4 | Settle ignores reservation state and key, and stores no result | `cli.mjs:36-42` | A5, S1-S3 (V16: see correction) |
 | R5 | No input validation and no `CHECK` constraints; JSON parsed outside `try` | `cli.mjs:5`, `15`, `27`, `39`; `schema.sql:1-3` | V1-V7, V10-V15 |
 | R6 | The grant is not stored, so conflicting grants and reconciliation cannot be checked | `schema.sql:1`; `cli.mjs:13-16` | N2 |
 
@@ -117,3 +119,24 @@ The migration should check balances before adding constraints and stop without c
 - A3 uses a trigger added to a scratch database to fail the result write. Source is unchanged.
 - Not tested: process kill mid-write, power loss, `SQLITE_BUSY` under heavy load (no such error seen), network filesystems.
 - V14 depends on reading "emit one JSON result" as covering malformed input. No data changed.
+
+## Correction: V16 (settle without an idempotency key)
+
+The case was written with the expectation "rejected without mutation", and the saved output says `DEFECT REPRODUCED`.
+Checking `contract.json` afterwards showed that expectation goes beyond the contract:
+
+- The settle example sends `idempotency_key`, but no rule says a settlement must have one.
+- The rule on keys is about an accepted key: it binds to the payload, an identical replay is safe, and "identical
+  settlement must never charge twice even with a new key". That is a rule about the effect, not the key.
+- The baseline settle never reads the key; it stores no result under it.
+
+What V16 observed is real: the baseline settles without a key and exit 0. It is not a violation by itself.
+The defect behind it is R4 (settlement is not tied to the reservation's state, so a second settle charges again:
+S1-S3, A5).
+
+**Decision:** the settlement key stays optional. A missing or `null` key is accepted. Any other value must be a
+non-empty string and is bound to the payload. One settlement per reservation prevents a second charge, with a key,
+a new key or none.
+
+**Effect on counts:** without V16, 37 cases show a defect in runs 1 and 3 and 36 in run 2 (the 38 and 37 above, minus
+one). V16 becomes accepted behaviour, with a test that settling twice without a key does not charge twice.
