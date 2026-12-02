@@ -1,4 +1,5 @@
-import { ERROR_CODES, EXIT_STATUS } from "../constant.ts";
+import { ERROR_CODES } from "../constant/error.ts";
+import { EXIT_STATUS } from "../constant/exit.ts";
 
 // Base of every failure the command line answers on purpose; app.ts turns these fields into the output
 export class CommandException extends Error {

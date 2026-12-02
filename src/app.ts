@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
-import { ERROR_CODES, EXIT_STATUS, FAULT_POINTS, OPERATIONS, SQLITE_BUSY, USAGE } from "./constant.ts";
+import { OPERATIONS, USAGE } from "./constant/command.ts";
+import { SQLITE_BUSY } from "./constant/database.ts";
+import { FAULT_POINTS } from "./constant/env.ts";
+import { ERROR_CODES } from "./constant/error.ts";
+import { EXIT_STATUS } from "./constant/exit.ts";
 import { CommandController, readJson } from "./controller/command.ts";
 import { BadRequestException, CommandException, UnavailableException } from "./exception/command-exception.ts";
 import { getDatabase, hasResultCode, initializeDBConnection } from "./infra/db.ts";

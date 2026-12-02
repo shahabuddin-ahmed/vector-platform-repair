@@ -1,0 +1,19 @@
+Alignment with the boilerplate's conventions (develop branch). Run on 2026-12-02, Node v24.20.0. Business logic unchanged.
+
+Changes
+- src/constant.ts split into src/constant/: command.ts (OPERATIONS, USAGE), error.ts (ERROR_CODES), exit.ts (EXIT_STATUS),
+  database.ts (states, grant sources, SQLite codes, busy timeout, schema version, fence function), env.ts (fault controls).
+  Names, values and comments are unchanged; nine files had only their import lines rewritten.
+- The three record interfaces moved from src/repo/credit.ts to src/model/: account.ts, reservation.ts, result.ts.
+  src/repo/credit.ts and src/service/credit.ts changed only in their import lines and in losing those interface blocks.
+- package.json: added "test-unit" (*.unit.test.ts) and "test-integ" (*.integ.test.ts); "test" is unchanged.
+- README.md: the Code section now lists the layout and a table of differences from the boilerplate, with the reason for each,
+  and says why Sequelize was not used.
+- Not added, as agreed: repo or service interfaces, factories, Joi, Sequelize, ESLint or any dependency.
+
+Results
+npm run lint (tsc --noEmit): exit 0.        npm run format:check: all matched files use Prettier code style.
+npm test (smoke, then all tests):           tests 274, pass 274, fail 0.
+npm run test-unit:                          tests 94, pass 94, fail 0.
+npm run test-integ:                         tests 180, pass 180, fail 0.   (94 + 180 = 274)
+git diff on test/, fixtures/, src/schema.sql, contract.json: empty.

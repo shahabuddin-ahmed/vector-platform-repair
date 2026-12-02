@@ -1,4 +1,5 @@
-import { ERROR_CODES, OPERATIONS } from "../constant.ts";
+import { OPERATIONS } from "../constant/command.ts";
+import { ERROR_CODES } from "../constant/error.ts";
 import { BadRequestException, RejectedException } from "../exception/command-exception.ts";
 import type {
     AccountScope,

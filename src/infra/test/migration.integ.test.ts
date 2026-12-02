@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { WRITER_FENCE_FUNCTION } from "../../constant.ts";
+import { WRITER_FENCE_FUNCTION } from "../../constant/database.ts";
 import {
     answerOf,
     balanceOf,

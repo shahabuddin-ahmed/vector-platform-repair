@@ -1,31 +1,7 @@
 import { getDatabase } from "../infra/db.ts";
-
-export interface AccountInterface {
-    tenant: string;
-    account: string;
-    available: number;
-    reserved: number;
-    spent: number;
-}
-
-export interface ReservationInterface {
-    requestId: string;
-    tenant: string;
-    account: string;
-    amount: number;
-    state: string;
-    // Null until the reservation is settled, and for reservations settled before usage was recorded
-    actualUsage: number | null;
-}
-
-export interface ResultInterface {
-    // Null for a settlement sent without a key, and for an old result stored for a null key
-    opKey: string | null;
-    requestId: string;
-    // What the command was, to tell a replay from a different command that reuses the key. Null for old results.
-    payload: string | null;
-    resultJson: string;
-}
+import type { AccountInterface } from "../model/account.ts";
+import type { ReservationInterface } from "../model/reservation.ts";
+import type { ResultInterface } from "../model/result.ts";
 
 export class CreditRepo {
     findAccount(tenant: string, account: string): AccountInterface | undefined {

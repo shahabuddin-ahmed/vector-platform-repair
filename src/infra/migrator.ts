@@ -1,4 +1,5 @@
-import { CURRENT_SCHEMA_VERSION, ERROR_CODES, SQLITE_CONSTRAINT } from "../constant.ts";
+import { CURRENT_SCHEMA_VERSION, SQLITE_CONSTRAINT } from "../constant/database.ts";
+import { ERROR_CODES } from "../constant/error.ts";
 import { UnavailableException } from "../exception/command-exception.ts";
 import { createTables, getDatabase, hasResultCode } from "./db.ts";
 import { upgradeToVersion2 } from "./migrations/20261202000001-scope-and-constrain-credit-tables.ts";

@@ -1,8 +1,14 @@
-import { ERROR_CODES, FAULT_POINTS, GRANT_SOURCES, OPERATIONS, RESERVATION_STATES } from "../constant.ts";
+import { OPERATIONS } from "../constant/command.ts";
+import { GRANT_SOURCES, RESERVATION_STATES } from "../constant/database.ts";
+import { FAULT_POINTS } from "../constant/env.ts";
+import { ERROR_CODES } from "../constant/error.ts";
 import { BadRequestException, ConflictException, RejectedException } from "../exception/command-exception.ts";
 import { injectFailure, pause } from "../infra/fault.ts";
 import { accountsAreReadable, ensureCurrentSchema } from "../infra/migrator.ts";
-import { CreditRepo, type AccountInterface, type ResultInterface } from "../repo/credit.ts";
+import type { AccountInterface } from "../model/account.ts";
+import type { ReservationInterface } from "../model/reservation.ts";
+import type { ResultInterface } from "../model/result.ts";
+import { CreditRepo } from "../repo/credit.ts";
 import { withTransaction } from "../repo/transaction.ts";
 
 // The fields are named as the command line receives them
@@ -52,6 +58,22 @@ const GRANT_DIFFERS = "The account already exists with a different grant";
 const USAGE_DIFFERS = "The reservation was already settled with different usage";
 const USAGE_UNKNOWN = "The reservation was settled before its usage was recorded";
 const RESULT_NOT_VERIFIABLE = "The stored result cannot be verified";
+
+const notVerifiable = () => new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+
+// Whether stored text is exactly what a successful reserve answered
+const isReserveAnswer = (value: unknown, requestId: string): value is ReserveView => {
+    const answer = value as Record<string, unknown> | null;
+    return (
+        typeof answer === "object" &&
+        answer !== null &&
+        !Array.isArray(answer) &&
+        answer.ok === true &&
+        answer.request_id === requestId &&
+        Number.isSafeInteger(answer.credits) &&
+        (answer.credits as number) >= 0
+    );
+};
 
 export class CreditService {
     private readonly creditRepo: CreditRepo;
@@ -140,7 +162,8 @@ export class CreditService {
         });
     }
 
-    settle({ tenant_id, account_id, request_id, idempotency_key, actual_usage }: SettleInput): CreditView {
+    settle(input: SettleInput): CreditView {
+        const { tenant_id, account_id, request_id, idempotency_key, actual_usage } = input;
         return this.inTransaction(() => {
             const payload = JSON.stringify([OPERATIONS.SETTLE, request_id, actual_usage]);
             // Without a key there is nothing to look up: a null key never matches
@@ -159,30 +182,7 @@ export class CreditService {
                 throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
             }
             if (reservation.state === RESERVATION_STATES.SETTLED) {
-                // A second settlement never charges: it either repeats the first or is refused
-                if (reservation.actualUsage === null) {
-                    throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, USAGE_UNKNOWN);
-                }
-                if (reservation.actualUsage !== actual_usage) {
-                    throw new ConflictException(ERROR_CODES.E_CONFLICT, USAGE_DIFFERS);
-                }
-                const stored = this.creditRepo
-                    .findResultsOf(tenant_id, account_id, request_id)
-                    .find((result) => result.payload === payload);
-                if (!stored) {
-                    throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
-                }
-                if (idempotency_key !== undefined) {
-                    this.creditRepo.insertResult(
-                        tenant_id,
-                        account_id,
-                        idempotency_key,
-                        request_id,
-                        payload,
-                        stored.resultJson
-                    );
-                }
-                return JSON.parse(stored.resultJson);
+                return this.replaySettlement(reservation, input, payload);
             }
             if (actual_usage > reservation.amount) {
                 throw new BadRequestException("actual_usage must not be more than the reserved amount");
@@ -229,6 +229,34 @@ export class CreditService {
         return this.creditRepo.findAccount(tenant, account) as AccountInterface;
     }
 
+    // A second settlement never charges: it either repeats the first, and answers as the first did, or is refused
+    private replaySettlement(reservation: ReservationInterface, input: SettleInput, payload: string): CreditView {
+        const { tenant_id, account_id, request_id, idempotency_key, actual_usage } = input;
+        if (reservation.actualUsage === null) {
+            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, USAGE_UNKNOWN);
+        }
+        if (reservation.actualUsage !== actual_usage) {
+            throw new ConflictException(ERROR_CODES.E_CONFLICT, USAGE_DIFFERS);
+        }
+        const stored = this.creditRepo
+            .findResultsOf(tenant_id, account_id, request_id)
+            .find((result) => result.payload === payload);
+        if (!stored) {
+            throw notVerifiable();
+        }
+        if (idempotency_key !== undefined) {
+            this.creditRepo.insertResult(
+                tenant_id,
+                account_id,
+                idempotency_key,
+                request_id,
+                payload,
+                stored.resultJson
+            );
+        }
+        return JSON.parse(stored.resultJson);
+    }
+
     // A reserve whose key is already stored: a repeat if it is the same command, otherwise a conflict
     private replayReserveByKey(
         stored: ResultInterface,
@@ -261,32 +289,22 @@ export class CreditService {
         const old = results.filter((result) => result.payload === null);
         const [only] = old;
         if (old.length !== 1 || !only) {
-            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+            throw notVerifiable();
         }
         return this.legacyResponse(only, requestId);
     }
 
-    // The stored text is not trusted: it is returned only if it is exactly what a successful reserve answered
+    // The stored text is not trusted, so it is checked before it is returned
     private legacyResponse(stored: ResultInterface, requestId: string): ReserveView {
-        let parsed: Record<string, unknown>;
+        let parsed: unknown;
         try {
             parsed = JSON.parse(stored.resultJson);
         } catch {
-            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+            throw notVerifiable();
         }
-        const credits = parsed?.credits;
-        const isAnswer =
-            typeof parsed === "object" &&
-            parsed !== null &&
-            !Array.isArray(parsed) &&
-            parsed.ok === true &&
-            parsed.request_id === requestId &&
-            typeof credits === "number" &&
-            Number.isSafeInteger(credits) &&
-            credits >= 0;
-        if (!isAnswer) {
-            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+        if (!isReserveAnswer(parsed, requestId)) {
+            throw notVerifiable();
         }
-        return { ...(parsed as unknown as ReserveView), legacy_unverified: true };
+        return { ...parsed, legacy_unverified: true };
     }
 }

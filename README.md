@@ -45,6 +45,8 @@ before the update in `reserve` and `settle`) and `ASSESSMENT_FAIL_AT=after-accou
 
 ```bash
 npm test                   # smoke test, then 274 tests, about 75 seconds, no install needed
+npm run test-unit          # only the input-rule tests (*.unit.test.ts), no database
+npm run test-integ         # only the tests that run the command line (*.integ.test.ts)
 npm ci                     # only for the next two; downloads from the npm registry
 npm run lint               # tsc --noEmit
 npm run format:check       # Prettier: 4 spaces, double quotes, 120 columns
@@ -92,12 +94,38 @@ A reservation made with a numeric `request_id` is stored as text such as `5.0`; 
 
 ## Code
 
-`src/cli.mjs` starts `src/app.ts`. A command goes controller (checks input) to service (rules, one transaction) to repo
-(one SQL statement per method), with `infra/` for the connection, the migration and the fault controls. It follows the
-layer, naming and error conventions of the author's Express boilerplate, as far as a command line allows: refusals are
-exceptions carrying a code and an exit status, and one handler turns them into output. Differences: `as const` objects
-instead of `enum`, explicit fields instead of constructor parameter properties, `.ts` import extensions, synchronous
-layers (`node:sqlite` is synchronous), and no ORM.
+`src/cli.mjs` starts `src/app.ts`. A command goes controller, service, repo, model, as in the author's Express boilerplate
+(`develop` branch); `constant/` and `infra/` sit beside them.
+
+```text
+src/app.ts             runs one command; the one handler that turns an exception into output and an exit status
+src/controller/        checks the input before the database is opened, then calls one service action
+src/service/           rules, one transaction, and what the caller sees (built field by field)
+src/repo/              one SQL statement per method; transaction.ts commits or rolls back
+src/model/             the shape of a row of each table: account, reservation, result
+src/constant/          command, error, exit, database and env (fault controls) constants
+src/exception/         CommandException and its subclasses, each with a code and an exit status
+src/infra/             connection, write-fence function, upgrade (migrator.ts, migrations/), fault controls
+```
+
+Where it differs from the boilerplate, and why:
+
+| Boilerplate | Here | Why |
+|---|---|---|
+| Express router, `web/` folders, HTTP status | One controller switches on `op`; exceptions in `src/exception/` carry an exit status | A command line has no routes |
+| Joi `validateRequest`, `sendResponse`; unknown fields rejected | Hand-written checks in the controller; `app.ts` prints; unknown fields ignored | Joi is a runtime dependency; the original ignored extra fields |
+| Sequelize models, `async` layers | Row interfaces in `src/model/`, tables defined by migration SQL, SQL in the repo, synchronous layers | See below |
+| `enum`, constructor parameter properties, extensionless imports | `as const` objects with a type of the same name, explicit fields, `.ts` imports | Node runs the files by removing types, so it cannot run those |
+| Repo and service interfaces, `newXRepo()` factories | Plain classes | One implementation each, and the tests run the real command line |
+| Migrations with `up` and `down`, run by a `db:migrate` command | One `up`, run inside the first accepted command, one-way | The contract has no deploy step; rollback restores the backup |
+| Config module, logger, ESLint, Jest, yarn | Constants, standard output for the result, `tsc` and Prettier, `node:test`, npm | Three development-only dependencies and none at run time |
+| Internal `id` plus public UUID | Tenant, account and request IDs as the caller sends them | The contract defines them |
+
+**Why not Sequelize.** Its SQLite driver needs the native `sqlite3` package, so `node test/smoke.mjs` would fail until
+`npm ci` had run, and its API has no documented way to define the SQL function the write fence calls (without the fence an old process
+can still corrupt an upgraded file). The boilerplate's own rule keeps writes that must be safe under concurrency as SQL in
+the repo, which is what `reserveFunds` and `settleFunds` are. Sequelize's `BEGIN IMMEDIATE` support was checked in its source
+and would work; the blockers are the driver and the fence.
 
 ## Tooling and limits
 

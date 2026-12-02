@@ -1,4 +1,4 @@
-import { FAULT_SETTINGS, type FAULT_POINTS } from "../constant.ts";
+import { FAULT_SETTINGS, type FAULT_POINTS } from "../constant/env.ts";
 
 export const isFaultAt = (point: FAULT_POINTS): boolean => process.env[FAULT_SETTINGS.FAIL_AT] === point;
 

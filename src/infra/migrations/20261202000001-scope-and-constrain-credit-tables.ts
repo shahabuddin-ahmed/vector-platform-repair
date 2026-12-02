@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { ERROR_CODES, WRITER_FENCE_FUNCTION } from "../../constant.ts";
+import { WRITER_FENCE_FUNCTION } from "../../constant/database.ts";
+import { ERROR_CODES } from "../../constant/error.ts";
 import { UnavailableException } from "../../exception/command-exception.ts";
 
 // Moves the old tables (accounts, reservations, results) to version 2 in place:

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { BUSY_TIMEOUT_MS, SQLITE_PRIMARY_CODE_MASK, WRITER_FENCE_FUNCTION } from "../constant.ts";
+import { BUSY_TIMEOUT_MS, SQLITE_PRIMARY_CODE_MASK, WRITER_FENCE_FUNCTION } from "../constant/database.ts";
 
 let database: DatabaseSync | undefined;
 
