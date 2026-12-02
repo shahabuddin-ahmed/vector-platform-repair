@@ -1,0 +1,43 @@
+Step 3: the TypeScript port, with the Step 2 tests and the supplied smoke test.
+node v24.20.0 | HEAD 1c6aebb plus the uncommitted port | 2026-12-02 08:31 UTC
+src/schema.sql, test/smoke.mjs, contract.json and fixtures are identical to 843b5df: yes
+Compared with the previous src/cli.mjs (HEAD), 73 command runs on fresh databases gave identical stdout, exit status
+and table contents (a scratch script, not in the repository). The same script finds 20 differences between the
+previous cli.mjs and the untouched baseline, so it can tell versions apart. The port adds about 30 ms to each command
+(36 to 66 ms) for loading and type-stripping the modules.
+The only edit to this output: the repository folder is shown as <repo>.
+
+$ npm test
+
+> test
+> node test/smoke.mjs && node --test --test-concurrency=1 "src/**/*.test.ts"
+
+Happy path smoke passed. This is not a release acceptance suite.
+▶ failed and interrupted commands
+  ✔ undoes a reserve that fails after the account update (343.165292ms)
+  ✔ undoes a settle that fails after the account update (418.345917ms)
+  ✔ undoes a reserve whose result cannot be stored (352.654583ms)
+  ✔ keeps a reserve whose response is lost, and answers the retry without charging again (338.167042ms)
+  ✔ keeps a settle whose response is lost (276.652291ms)
+  ✔ leaves nothing behind when a process is killed during a command (806.871417ms)
+  ✔ answers BUSY, and changes nothing, when another writer holds the lock past the timeout (10786.273417ms)
+✔ failed and interrupted commands (13323.146041ms)
+▶ competing commands
+  ✔ lets only one of two processes reserve 70 of 100 credits (1318.327542ms)
+  ✔ lets only one of ten processes reserve 70 of 100 credits (1390.159375ms)
+  ✔ queues ten processes that each hold the database for 200 ms (2551.988292ms)
+  ✔ charges once when the same command arrives twice at once (1309.607541ms)
+  ✔ answers a balance read with the committed state while a write is paused (1238.185792ms)
+✔ competing commands (7809.149166ms)
+▶ first commands on a new database
+  ✔ lets eight processes initialise the same account at once (106.634708ms)
+✔ first commands on a new database (106.772458ms)
+ℹ tests 13
+ℹ suites 3
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 21387.758334
+exit status: 0
