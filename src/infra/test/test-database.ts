@@ -6,8 +6,10 @@ import { join, resolve } from "node:path";
 // Helpers for integration tests. They only ever use a database in a new temporary folder.
 
 // VECTOR_CLI runs the same tests against another copy, such as test/fixtures/baseline/cli.mjs
-const CLI_PATH = resolve(process.env.VECTOR_CLI ?? join(import.meta.dirname, "../../cli.mjs"));
+const CLI_PATH = resolve(process.env.VECTOR_CLI || join(import.meta.dirname, "../../cli.mjs"));
 const FAULT_SETTING_PREFIX = "ASSESSMENT_";
+// Well above the database lock timeout, so only a stuck command reaches it
+const COMMAND_TIMEOUT_MS = 30_000;
 
 export interface TestDatabase {
     path: string;
@@ -40,7 +42,11 @@ export const runCommand = (
     settings: Record<string, string> = {}
 ): Promise<CommandResult> =>
     new Promise((done, fail) => {
-        const child = spawn(process.execPath, [CLI_PATH, databasePath], { env: environmentWith(settings) });
+        const child = spawn(process.execPath, [CLI_PATH, databasePath], {
+            env: environmentWith(settings),
+            timeout: COMMAND_TIMEOUT_MS,
+            killSignal: "SIGKILL",
+        });
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
@@ -50,7 +56,8 @@ export const runCommand = (
             try {
                 done({ exitStatus, output: JSON.parse(stdout) });
             } catch {
-                fail(new Error(`No JSON result (exit status ${exitStatus}): ${stderr || stdout}`));
+                // Resolve rather than fail, so a test waits for every process before it removes the database
+                done({ exitStatus, output: { noResult: stderr || stdout } });
             }
         });
         child.stdin.end(JSON.stringify(command));

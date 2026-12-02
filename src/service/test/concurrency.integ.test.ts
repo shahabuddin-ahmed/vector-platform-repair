@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { createTestDatabase, runCommand, type TestDatabase } from "../../infra/test/test-database.ts";
 
 const ACCOUNT = { tenant_id: "a", account_id: "wallet" };
-// Long enough for both processes to read the balance before either of them changes it
-const OVERLAP_DELAY_MS = "500";
+// Each process pauses after reading the balance. Both read it before either writes, unless one starts
+// more than this late: far longer than a process takes to start, so the race happens every time.
+const OVERLAP_DELAY_MS = "1000";
 
 describe("competing reservations", () => {
     let database: TestDatabase;
@@ -31,11 +32,16 @@ describe("competing reservations", () => {
         // One comparison, so a failure shows both answers and the balance they left behind
         assert.deepEqual(
             {
-                answers: results.map(({ exitStatus, output }) => `${exitStatus} ${output.code ?? "reserved"}`).sort(),
+                answers: results
+                    .map(({ exitStatus, output }) => {
+                        const answer = output.ok === true ? `reserved, credits ${output.credits}` : output.code;
+                        return `${exitStatus} ${answer ?? output.noResult}`;
+                    })
+                    .sort(),
                 balance: balance.output,
             },
             {
-                answers: ["0 INSUFFICIENT", "0 reserved"],
+                answers: ["0 INSUFFICIENT", "0 reserved, credits 30"],
                 balance: { ok: true, credits: 30, available: 30, reserved: 70, spent: 0 },
             }
         );
