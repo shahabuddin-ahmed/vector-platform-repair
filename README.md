@@ -98,7 +98,8 @@ SELECT o.op_key, o.result_json FROM results o WHERE NOT json_valid(o.result_json
 
 The original stores a number sent as an ID (`tenant_id`, `account_id` or `request_id`) as text such as `5.0`; settle it
 with the string `"5.0"`. A number in a stored result is read the same way, so the number 5 and the text `"5"` name
-different reservations.
+different reservations. Repeating such an old reserve, with its old key or a new one, answers `UNVERIFIABLE` and
+charges nothing: the stored result says `5`, not `"5.0"`, so it cannot be matched to the command. Settling still works.
 
 After the upgrade a manual `UPDATE` of `accounts` or `reservations` fails with `no such function: credit_writer_v2`.
 To repair a copy by hand, drop the triggers `accounts_writer_fence` and `reservations_writer_fence` first.

@@ -30,7 +30,7 @@ npm run lint (tsc --noEmit): exit 0. npm run format:check: all matched files use
 git diff 843b5df on test/smoke.mjs, src/schema.sql, contract.json, fixtures/, INCIDENTS.md: empty. fixtures/legacy.sqlite SHA-256 c98d74ceae6f... unchanged.
 
 Documentation corrections
-D2: the decision note now points to src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts:101, where CHECK(available + reserved + spent = granted) is (CHECK(available + reserved + spent = granted)).
+D2: the decision note now points to src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts:101, where CHECK(available + reserved + spent = granted) is.
 D3: the README has a sixth query, for a stored result that names no reservation or is not JSON. Run on the supplied fixture and on the numeric-ID file: no rows;
     on a copy with a result for a missing reservation and a result that is not JSON: 2 rows.
 D5: the README says the check for other views and triggers is by text, so an unrelated view that mentions accounts, reservations or results is refused (a plain table is not).
@@ -38,4 +38,6 @@ D8: the README fault-control sentence now separates after-account-update (ERROR,
     it says that on the original 94 unit tests and 28 integration tests pass; it explains that a manual UPDATE on an upgraded file fails with
     'no such function: credit_writer_v2' and which two triggers to drop on a copy; it says a file damaged by the reported incidents is refused for every tenant;
     the decision note says why the derived grant is sound (the original's updates never change available + reserved + spent).
-Decision note length:      572 words (it was 563 before this round, 892 before it was first shortened).
+Decision note length:      455 words (wc -w; it was 572 after the first round of fixes, 563 before, 892 before it was first shortened).
+                            Rendered with headless Chrome at 11 pt Helvetica, 2 cm margins: one page on A4 and on US Letter,
+                            also with two full-length claude.ai share links in place of the AI-link placeholder.
