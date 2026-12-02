@@ -1,4 +1,5 @@
 import { ERROR_CODES, FAULT_POINTS, RESERVATION_STATES } from "../constant.ts";
+import { BadRequestException, RejectedException } from "../exception/command-exception.ts";
 import { injectFailure, pause } from "../infra/fault.ts";
 import { CreditRepo, type AccountInterface } from "../repo/credit.ts";
 import { withTransaction } from "../repo/transaction.ts";
@@ -21,12 +22,9 @@ export interface ReserveInput extends AccountScope {
 
 export interface SettleInput extends AccountScope {
     request_id: string;
+    // Checked, but not used until a settlement is tied to its key
+    idempotency_key?: string | undefined;
     actual_usage: number;
-}
-
-export interface RejectedView {
-    ok: false;
-    code: ERROR_CODES;
 }
 
 export interface CreditView {
@@ -60,10 +58,10 @@ export class CreditService {
         });
     }
 
-    balance({ tenant_id, account_id }: AccountScope): BalanceView | RejectedView {
+    balance({ tenant_id, account_id }: AccountScope): BalanceView {
         const account = this.creditRepo.findAccount(tenant_id, account_id);
         if (!account) {
-            return { ok: false, code: ERROR_CODES.E_NOT_FOUND };
+            throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
         }
         return {
             ok: true,
@@ -74,7 +72,7 @@ export class CreditService {
         };
     }
 
-    reserve({ tenant_id, account_id, request_id, idempotency_key, amount }: ReserveInput): ReserveView | RejectedView {
+    reserve({ tenant_id, account_id, request_id, idempotency_key, amount }: ReserveInput): ReserveView {
         return withTransaction(() => {
             const stored = this.creditRepo.findResult(idempotency_key);
             if (stored) {
@@ -82,10 +80,10 @@ export class CreditService {
             }
             const account = this.creditRepo.findAccount(tenant_id, account_id);
             if (!account) {
-                return { ok: false, code: ERROR_CODES.E_NOT_FOUND };
+                throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
             }
             if (account.available < amount) {
-                return { ok: false, code: ERROR_CODES.E_INSUFFICIENT };
+                throw new RejectedException(ERROR_CODES.E_INSUFFICIENT);
             }
             pause();
             this.creditRepo.reserveFunds(tenant_id, account_id, amount);
@@ -101,11 +99,14 @@ export class CreditService {
         });
     }
 
-    settle({ tenant_id, account_id, request_id, actual_usage }: SettleInput): CreditView | RejectedView {
+    settle({ tenant_id, account_id, request_id, actual_usage }: SettleInput): CreditView {
         return withTransaction(() => {
             const reservation = this.creditRepo.findReservation(request_id);
             if (!reservation) {
-                return { ok: false, code: ERROR_CODES.E_NOT_FOUND };
+                throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
+            }
+            if (actual_usage > reservation.amount) {
+                throw new BadRequestException("actual_usage must not be more than the reserved amount");
             }
             this.creditRepo.settleFunds(
                 tenant_id,

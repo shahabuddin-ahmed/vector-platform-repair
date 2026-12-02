@@ -53,10 +53,11 @@ const environmentWith = (settings: Record<string, string>): NodeJS.ProcessEnv =>
 };
 
 // One command in its own process, as a caller runs it. Commands started together compete for the database.
+// A string is sent as it is, so a test can send text that is not JSON; anything else is sent as JSON.
 // With killAfterMs the process is killed that long after it starts, like a crash: its exit status is then null.
 export const runCommand = (
     databasePath: string,
-    command: object,
+    command: unknown,
     settings: Record<string, string> = {},
     killAfterMs?: number
 ): Promise<CommandResult> =>
@@ -81,5 +82,5 @@ export const runCommand = (
                 done({ exitStatus, output: { noResult: stderr || stdout } });
             }
         });
-        child.stdin.end(JSON.stringify(command));
+        child.stdin.end(typeof command === "string" ? command : JSON.stringify(command));
     });

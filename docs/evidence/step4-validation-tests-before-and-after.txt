@@ -1,0 +1,579 @@
+Step 4: validation and error handling. The new tests, written first, then the same tests after the change.
+node v24.20.0 | HEAD aac2b58 plus the uncommitted Step 4 files | 2026-12-02 08:45 UTC
+src/schema.sql, test/smoke.mjs, contract.json and fixtures are identical to 843b5df: yes
+The only edits to this output: the repository folder is shown as <repo>, a scratch folder as <scratch>.
+
+== 1. Before: the new test files against a copy of the Step 3 code (no validation, no exception classes)
+   The unit file cannot load because src/exception/command-exception.ts does not exist yet, so it counts as one failure.
+   The 14 integration tests that fail are the ones that need the change; the 10 that pass already held and guard it.
+
+$ node --test --test-concurrency=1 src/controller/test/command.unit.test.ts src/controller/test/validation.integ.test.ts
+node:internal/modules/esm/resolve:272
+    throw new ERR_MODULE_NOT_FOUND(
+          ^
+
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<scratch>/before-tree/src/exception/command-exception.ts' imported from <scratch>/before-tree/src/controller/test/command.unit.test.ts
+    at finalizeResolution (node:internal/modules/esm/resolve:272:11)
+    at moduleResolve (node:internal/modules/esm/resolve:879:10)
+    at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)
+    at #resolve (node:internal/modules/esm/loader:687:17)
+    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:607:35)
+    at ModuleJob.syncLink (node:internal/modules/esm/module_job:276:33)
+    at ModuleJob.link (node:internal/modules/esm/module_job:381:17) {
+  code: 'ERR_MODULE_NOT_FOUND',
+  url: 'file://<scratch>/before-tree/src/exception/command-exception.ts'
+}
+
+Node.js v24.20.0
+✖ src/controller/test/command.unit.test.ts (101.01475ms)
+▶ rejected commands on a database that already holds data
+  ✖ answers INVALID_INPUT and leaves the file as it was: init with a negative grant (87.299709ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: init with a text grant (138.984167ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: reserve of zero (73.046875ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: reserve with a fraction (69.226125ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: reserve with a null key (72.766ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: settle without usage (68.28375ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: settle with negative usage (68.410417ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: settle with more usage than reserved (71.352125ms)
+  ✖ answers INVALID_INPUT and leaves the file as it was: a command that is null (67.843958ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: an account that does not exist (66.230708ms)
+  ✔ answers INSUFFICIENT with exit status 0 and leaves the file as it was: more than is available (66.777958ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: a reservation that does not exist (66.890833ms)
+  ✔ answers UNKNOWN_OPERATION with exit status 0 and leaves the file as it was: an operation that does not exist (71.212959ms)
+✖ rejected commands on a database that already holds data (989.633958ms)
+▶ commands that cannot be run
+  ✖ answers INVALID_INPUT with exit status 1 for text that is not JSON, without opening the database (66.938417ms)
+  ✖ does not create the database for an invalid command (67.132ms)
+  ✖ does not create the database for an unknown operation (66.8115ms)
+  ✖ answers ERROR with exit status 1 when the database cannot be opened (63.626334ms)
+✖ commands that cannot be run (264.815375ms)
+▶ values at the edge of what is allowed
+  ✔ reserves exactly what is available (199.156ms)
+  ✔ settles with no usage (260.776541ms)
+  ✔ settles with the whole amount (266.969042ms)
+  ✖ rejects more usage than was reserved, and the reservation can still be settled (270.006084ms)
+  ✔ settles without a key and with a null key (200.024625ms)
+  ✔ ignores fields the operation does not use (133.765875ms)
+  ✔ keeps the largest safe grant readable (198.304917ms)
+✖ values at the edge of what is allowed (1529.360166ms)
+ℹ tests 25
+ℹ suites 3
+ℹ pass 10
+ℹ fail 15
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2986.053042
+
+✖ failing tests:
+
+test at src/controller/test/command.unit.test.ts:1:1
+✖ src/controller/test/command.unit.test.ts (101.01475ms)
+  'test failed'
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: init with a negative grant (87.299709ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1889:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: init with a text grant (138.984167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: reserve of zero (73.046875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: reserve with a fraction (69.226125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: reserve with a null key (72.766ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: settle without usage (68.28375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: 'ERROR',
+  -   code: 'INVALID_INPUT',
+      exitStatus: 2,
+      hasDetail: true,
+      ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, ok: false, code: 'ERROR', hasDetail: true },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: settle with negative usage (68.410417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: settle with more usage than reserved (71.352125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  +   exitStatus: 0,
+  +   hasDetail: false,
+  +   ok: true
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2,
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, ok: true, code: undefined, hasDetail: false },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:56:9
+✖ answers INVALID_INPUT and leaves the file as it was: a command that is null (67.843958ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: 'ERROR',
+  -   code: 'INVALID_INPUT',
+      exitStatus: 2,
+      hasDetail: true,
+      ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:59:20)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, ok: false, code: 'ERROR', hasDetail: true },
+    expected: { exitStatus: 2, ok: false, code: 'INVALID_INPUT', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:101:5
+✖ answers INVALID_INPUT with exit status 1 for text that is not JSON, without opening the database (66.938417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  -   code: 'INVALID_INPUT',
+      exitStatus: 1,
+      file: false,
+  +   ok: undefined
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:104:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1889:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 1, ok: undefined, code: undefined, file: false },
+    expected: { exitStatus: 1, ok: false, code: 'INVALID_INPUT', file: false },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:110:5
+✖ does not create the database for an invalid command (67.132ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: 'ERROR',
+  -   code: 'INVALID_INPUT',
+      exitStatus: 2,
+  +   file: true
+  -   file: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:113:16)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, code: 'ERROR', file: true },
+    expected: { exitStatus: 2, code: 'INVALID_INPUT', file: false },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:119:5
+✖ does not create the database for an unknown operation (66.8115ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      code: 'UNKNOWN_OPERATION',
+      exitStatus: 0,
+  +   file: true
+  -   file: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:122:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, code: 'UNKNOWN_OPERATION', file: true },
+    expected: { exitStatus: 0, code: 'UNKNOWN_OPERATION', file: false },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:128:5
+✖ answers ERROR with exit status 1 when the database cannot be opened (63.626334ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   code: undefined,
+  -   code: 'ERROR',
+      exitStatus: 1,
+  +   hasDetail: false,
+  +   ok: undefined
+  -   hasDetail: true,
+  -   ok: false
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:134:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 1, ok: undefined, code: undefined, hasDetail: false },
+    expected: { exitStatus: 1, ok: false, code: 'ERROR', hasDetail: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/controller/test/validation.integ.test.ts:193:5
+✖ rejects more usage than was reserved, and the reservation can still be settled (270.006084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      balance: {
+  +     available: 29,
+  +     credits: 29,
+  -     available: 30,
+  -     credits: 30,
+        ok: true,
+  +     reserved: 0,
+  +     spent: 71
+  -     reserved: 70,
+  -     spent: 0
+      },
+  +   code: undefined,
+  +   exitStatus: 0
+  -   code: 'INVALID_INPUT',
+  -   exitStatus: 2
+    }
+  
+      at TestContext.<anonymous> (file://<scratch>/before-tree/src/controller/test/validation.integ.test.ts:197:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 0, code: undefined, balance: { ok: true, credits: 29, available: 29, reserved: 0, spent: 71 } },
+    expected: { exitStatus: 2, code: 'INVALID_INPUT', balance: { ok: true, credits: 30, available: 30, reserved: 70, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+== 2. After: the whole suite on the changed code
+
+$ npm test
+
+> test
+> node test/smoke.mjs && node --test --test-concurrency=1 "src/**/*.test.ts"
+
+Happy path smoke passed. This is not a release acceptance suite.
+▶ checking a command
+  ✔ rejects command in null (0.826541ms)
+  ✔ rejects tenant_id in {"op":"init","account_id":"wallet","credits":100} (0.077708ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":"","account_id":"wallet","credits":100} (0.063542ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":1,"account_id":"wallet","credits":100} (0.051ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":null,"account_id":"wallet","credits":100} (0.048375ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":"\ud800","account_id":"wallet","credits":100} (0.0465ms)
+  ✔ rejects account_id in {"op":"init","tenant_id":"a","credits":100} (0.045ms)
+  ✔ rejects account_id in {"op":"init","tenant_id":"a","account_id":"","credits":100} (0.045916ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet"} (0.08425ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":0} (0.104584ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":-5} (0.048208ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":10.5} (0.03425ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":"lots"} (0.030625ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":"100"} (0.027375ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":null} (0.025333ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":true} (0.023542ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":9007199254740992} (0.023667ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":1e+300} (0.022667ms)
+  ✔ rejects tenant_id in {"op":"balance","account_id":"wallet"} (0.022917ms)
+  ✔ rejects account_id in {"op":"balance","tenant_id":"a","account_id":7} (0.029375ms)
+  ✔ rejects request_id in {"op":"reserve","tenant_id":"a","account_id":"wallet","idempotency_key":"k1","amount":70} (0.049208ms)
+  ✔ rejects request_id in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"","idempotency_key":"k1","amount":70} (0.046ms)
+  ✔ rejects request_id in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":5,"idempotency_key":"k1","amount":70} (0.029375ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","amount":70} (0.027583ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":null,"amount":70} (0.027625ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"","amount":70} (0.033125ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":7,"amount":70} (0.030625ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1"} (0.028209ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":-50} (0.028708ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":0} (0.028042ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":0.5} (0.028125ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":"70"} (0.027458ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":9007199254740992} (0.031458ms)
+  ✔ rejects request_id in {"op":"settle","tenant_id":"a","account_id":"wallet","idempotency_key":"s1","actual_usage":30} (0.028125ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1"} (0.043667ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":-50} (0.032042ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":0.5} (0.028333ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":"30"} (0.030625ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":null} (0.054375ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":9007199254740992} (0.049667ms)
+  ✔ rejects idempotency_key in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"","actual_usage":30} (0.02925ms)
+  ✔ rejects idempotency_key in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":5,"actual_usage":30} (0.030083ms)
+  ✔ answers UNKNOWN_OPERATION for {} (0.064959ms)
+  ✔ answers UNKNOWN_OPERATION for {"op":"transfer"} (0.031166ms)
+  ✔ answers UNKNOWN_OPERATION for {"op":5} (0.027333ms)
+  ✔ answers UNKNOWN_OPERATION for {"op":"INIT"} (0.026917ms)
+  ✔ answers UNKNOWN_OPERATION for [] (0.02725ms)
+  ✔ answers UNKNOWN_OPERATION for 7 (0.027291ms)
+  ✔ answers UNKNOWN_OPERATION for "text" (0.028875ms)
+  ✔ answers UNKNOWN_OPERATION for true (0.102542ms)
+  ✔ keeps only the fields the operation uses (0.390375ms)
+  ✔ accepts the smallest and largest values (0.055375ms)
+  ✔ accepts a settlement without a key, or with a null key (0.038791ms)
+✔ checking a command (4.328334ms)
+▶ rejected commands on a database that already holds data
+  ✔ answers INVALID_INPUT and leaves the file as it was: init with a negative grant (75.12175ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: init with a text grant (70.707292ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve of zero (69.408833ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve with a fraction (66.173625ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve with a null key (66.840625ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle without usage (66.856209ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle with negative usage (68.104791ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle with more usage than reserved (67.397625ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: a command that is null (69.365667ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: an account that does not exist (68.3145ms)
+  ✔ answers INSUFFICIENT with exit status 0 and leaves the file as it was: more than is available (67.969584ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: a reservation that does not exist (67.814875ms)
+  ✔ answers UNKNOWN_OPERATION with exit status 0 and leaves the file as it was: an operation that does not exist (68.636125ms)
+✔ rejected commands on a database that already holds data (893.991166ms)
+▶ commands that cannot be run
+  ✔ answers INVALID_INPUT with exit status 1 for text that is not JSON, without opening the database (66.487375ms)
+  ✔ does not create the database for an invalid command (66.086458ms)
+  ✔ does not create the database for an unknown operation (68.070666ms)
+  ✔ answers ERROR with exit status 1 when the database cannot be opened (68.928041ms)
+✔ commands that cannot be run (269.83075ms)
+▶ values at the edge of what is allowed
+  ✔ reserves exactly what is available (203.988583ms)
+  ✔ settles with no usage (276.678709ms)
+  ✔ settles with the whole amount (273.706875ms)
+  ✔ rejects more usage than was reserved, and the reservation can still be settled (411.601666ms)
+  ✔ settles without a key and with a null key (216.003375ms)
+  ✔ ignores fields the operation does not use (138.695583ms)
+  ✔ keeps the largest safe grant readable (202.182125ms)
+✔ values at the edge of what is allowed (1723.223667ms)
+▶ failed and interrupted commands
+  ✔ undoes a reserve that fails after the account update (347.387959ms)
+  ✔ undoes a settle that fails after the account update (405.317292ms)
+  ✔ undoes a reserve whose result cannot be stored (350.793416ms)
+  ✔ keeps a reserve whose response is lost, and answers the retry without charging again (350.134625ms)
+  ✔ keeps a settle whose response is lost (277.914125ms)
+  ✔ leaves nothing behind when a process is killed during a command (800.463458ms)
+  ✔ answers BUSY, and changes nothing, when another writer holds the lock past the timeout (10817.425166ms)
+✔ failed and interrupted commands (13350.4175ms)
+▶ competing commands
+  ✔ lets only one of two processes reserve 70 of 100 credits (1332.368833ms)
+  ✔ lets only one of ten processes reserve 70 of 100 credits (1480.114333ms)
+  ✔ queues ten processes that each hold the database for 200 ms (2743.862583ms)
+  ✔ charges once when the same command arrives twice at once (1327.554625ms)
+  ✔ answers a balance read with the committed state while a write is paused (1236.650959ms)
+✔ competing commands (8121.465125ms)
+▶ first commands on a new database
+  ✔ lets eight processes initialise the same account at once (133.035375ms)
+✔ first commands on a new database (133.173875ms)
+ℹ tests 90
+ℹ suites 7
+ℹ pass 90
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24802.80925
+exit status: 0
