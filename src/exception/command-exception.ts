@@ -30,7 +30,7 @@ export class BadRequestException extends CommandException {
 
 // The command is fine, but the database cannot take it now
 export class UnavailableException extends CommandException {
-    constructor(code: ERROR_CODES) {
-        super(code, EXIT_STATUS.FAILED);
+    constructor(code: ERROR_CODES, detail?: string) {
+        super(code, EXIT_STATUS.FAILED, detail);
     }
 }

@@ -11,6 +11,8 @@ export const ERROR_CODES = {
     E_INSUFFICIENT: "INSUFFICIENT",
     E_UNKNOWN_OPERATION: "UNKNOWN_OPERATION",
     E_INVALID_INPUT: "INVALID_INPUT",
+    E_MIGRATION_REFUSED: "MIGRATION_REFUSED",
+    E_SCHEMA_UNSUPPORTED: "SCHEMA_UNSUPPORTED",
     E_BUSY: "BUSY",
     E_ERROR: "ERROR",
 } as const;
@@ -19,6 +21,12 @@ export type ERROR_CODES = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 export const RESERVATION_STATES = {
     RESERVED: "reserved",
     SETTLED: "settled",
+} as const;
+
+// Where the grant of an account comes from: given by init, or worked out from an old account's balances
+export const GRANT_SOURCES = {
+    INIT: "init",
+    DERIVED_V1: "derived_v1",
 } as const;
 
 export const EXIT_STATUS = {
@@ -36,6 +44,14 @@ export const BUSY_TIMEOUT_MS = 10_000;
 // SQLite's result code for "database is locked". An extended code has it in the lowest byte.
 export const SQLITE_BUSY = 5;
 export const SQLITE_PRIMARY_CODE_MASK = 255;
+// SQLite's result code for a broken CHECK, UNIQUE or FOREIGN KEY rule
+export const SQLITE_CONSTRAINT = 19;
+
+// The database layout this program writes, kept in PRAGMA user_version. Layouts 0 and 1 are the old one.
+export const CURRENT_SCHEMA_VERSION = 2;
+// Every update of a credit table calls this function, through a trigger, and only this program defines it.
+// A connection without it, such as the old command line, cannot change the data.
+export const WRITER_FENCE_FUNCTION = "credit_writer_v2";
 
 // Settings that make a command slow or break it on purpose, so tests can reach the cases that are hard to time
 export const FAULT_SETTINGS = {

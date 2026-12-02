@@ -1,12 +1,17 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 // Helpers for integration tests. They only ever use a database in a new temporary folder.
 
 // VECTOR_CLI runs the same tests against another copy, such as test/fixtures/baseline/cli.mjs
 const CLI_PATH = resolve(process.env.VECTOR_CLI || join(import.meta.dirname, "../../cli.mjs"));
+// The supplied command line, to see what an old process does to a database the repaired one has upgraded
+const BASELINE_CLI_PATH = resolve(import.meta.dirname, "../../../test/fixtures/baseline/cli.mjs");
+const LEGACY_DATABASE_PATH = resolve(import.meta.dirname, "../../../fixtures/legacy.sqlite");
 const FAULT_SETTING_PREFIX = "ASSESSMENT_";
 // Well above the database lock timeout, so only a stuck command reaches it
 const COMMAND_TIMEOUT_MS = 30_000;
@@ -46,23 +51,62 @@ export const createTestDatabase = (): TestDatabase => {
     };
 };
 
+// A copy of the supplied legacy database. The original is never opened.
+export const createLegacyCopy = (): TestDatabase => {
+    const database = createTestDatabase();
+    copyFileSync(LEGACY_DATABASE_PATH, database.path);
+    return database;
+};
+
+export const hashOf = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+// Reads without being able to change anything. The rows are plain objects, so a test can compare them with literals.
+export const rowsOf = (path: string, sql: string): Record<string, unknown>[] => {
+    const database = new DatabaseSync(path, { readOnly: true });
+    try {
+        return database
+            .prepare(sql)
+            .all()
+            .map((row) => ({ ...row }));
+    } finally {
+        database.close();
+    }
+};
+
+export const versionOf = (path: string): unknown => rowsOf(path, "PRAGMA user_version")[0]?.user_version;
+
+// Changes a database the way an older program or a person could have, for the damaged-data tests
+export const tamper = (path: string, sql: string): void => {
+    const database = new DatabaseSync(path);
+    try {
+        database.exec(sql);
+    } finally {
+        database.close();
+    }
+};
+
+// Everything the three tables hold, in a fixed order, to compare a database before and after
+export const dumpOf = (path: string) => ({
+    accounts: rowsOf(path, "SELECT * FROM accounts ORDER BY tenant, account"),
+    reservations: rowsOf(path, "SELECT * FROM reservations ORDER BY tenant, account, request_id"),
+    results: rowsOf(path, "SELECT * FROM results ORDER BY rowid"),
+});
+
 // A test sets its own fault controls and never inherits the ones left in the shell
 const environmentWith = (settings: Record<string, string>): NodeJS.ProcessEnv => {
     const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith(FAULT_SETTING_PREFIX));
     return { ...Object.fromEntries(inherited), ...settings };
 };
 
-// One command in its own process, as a caller runs it. Commands started together compete for the database.
-// A string is sent as it is, so a test can send text that is not JSON; anything else is sent as JSON.
-// With killAfterMs the process is killed that long after it starts, like a crash: its exit status is then null.
-export const runCommand = (
+const runCli = (
+    cliPath: string,
     databasePath: string,
     command: unknown,
-    settings: Record<string, string> = {},
+    settings: Record<string, string>,
     killAfterMs?: number
 ): Promise<CommandResult> =>
     new Promise((done, fail) => {
-        const child = spawn(process.execPath, [CLI_PATH, databasePath], {
+        const child = spawn(process.execPath, [cliPath, databasePath], {
             env: environmentWith(settings),
             timeout: COMMAND_TIMEOUT_MS,
             killSignal: "SIGKILL",
@@ -84,3 +128,20 @@ export const runCommand = (
         });
         child.stdin.end(typeof command === "string" ? command : JSON.stringify(command));
     });
+
+// One command in its own process, as a caller runs it. Commands started together compete for the database.
+// A string is sent as it is, so a test can send text that is not JSON; anything else is sent as JSON.
+// With killAfterMs the process is killed that long after it starts, like a crash: its exit status is then null.
+export const runCommand = (
+    databasePath: string,
+    command: unknown,
+    settings: Record<string, string> = {},
+    killAfterMs?: number
+): Promise<CommandResult> => runCli(CLI_PATH, databasePath, command, settings, killAfterMs);
+
+// The same, with the supplied command line instead of the repaired one
+export const runBaselineCommand = (
+    databasePath: string,
+    command: unknown,
+    settings: Record<string, string> = {}
+): Promise<CommandResult> => runCli(BASELINE_CLI_PATH, databasePath, command, settings);

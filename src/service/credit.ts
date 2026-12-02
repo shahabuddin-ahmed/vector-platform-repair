@@ -1,6 +1,7 @@
-import { ERROR_CODES, FAULT_POINTS, RESERVATION_STATES } from "../constant.ts";
+import { ERROR_CODES, FAULT_POINTS, GRANT_SOURCES, OPERATIONS, RESERVATION_STATES } from "../constant.ts";
 import { BadRequestException, RejectedException } from "../exception/command-exception.ts";
 import { injectFailure, pause } from "../infra/fault.ts";
+import { accountsAreReadable, ensureCurrentSchema } from "../infra/migrator.ts";
 import { CreditRepo, type AccountInterface } from "../repo/credit.ts";
 import { withTransaction } from "../repo/transaction.ts";
 
@@ -50,16 +51,17 @@ export class CreditService {
     }
 
     init({ tenant_id, account_id, credits }: InitInput): CreditView {
-        return withTransaction(() => {
+        return this.inTransaction(() => {
             if (!this.creditRepo.findAccount(tenant_id, account_id)) {
-                this.creditRepo.insertAccount(tenant_id, account_id, credits);
+                this.creditRepo.insertAccount(tenant_id, account_id, credits, GRANT_SOURCES.INIT);
             }
             return { ok: true, credits: this.accountOf(tenant_id, account_id).available };
         });
     }
 
     balance({ tenant_id, account_id }: AccountScope): BalanceView {
-        const account = this.creditRepo.findAccount(tenant_id, account_id);
+        // Reading never upgrades the database or creates its tables
+        const account = accountsAreReadable() ? this.creditRepo.findAccount(tenant_id, account_id) : undefined;
         if (!account) {
             throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
         }
@@ -73,8 +75,8 @@ export class CreditService {
     }
 
     reserve({ tenant_id, account_id, request_id, idempotency_key, amount }: ReserveInput): ReserveView {
-        return withTransaction(() => {
-            const stored = this.creditRepo.findResult(idempotency_key);
+        return this.inTransaction(() => {
+            const stored = this.creditRepo.findResult(tenant_id, account_id, idempotency_key);
             if (stored) {
                 return JSON.parse(stored.resultJson);
             }
@@ -94,14 +96,22 @@ export class CreditService {
                 request_id,
                 credits: this.accountOf(tenant_id, account_id).available,
             };
-            this.creditRepo.insertResult(idempotency_key, JSON.stringify(response));
+            const payload = JSON.stringify([OPERATIONS.RESERVE, request_id, amount]);
+            this.creditRepo.insertResult(
+                tenant_id,
+                account_id,
+                idempotency_key,
+                request_id,
+                payload,
+                JSON.stringify(response)
+            );
             return response;
         });
     }
 
     settle({ tenant_id, account_id, request_id, actual_usage }: SettleInput): CreditView {
-        return withTransaction(() => {
-            const reservation = this.creditRepo.findReservation(request_id);
+        return this.inTransaction(() => {
+            const reservation = this.creditRepo.findReservation(tenant_id, account_id, request_id);
             if (!reservation) {
                 throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
             }
@@ -116,8 +126,22 @@ export class CreditService {
                 actual_usage
             );
             injectFailure(FAULT_POINTS.AFTER_ACCOUNT_UPDATE);
-            this.creditRepo.updateReservationState(request_id, RESERVATION_STATES.SETTLED);
+            this.creditRepo.settleReservation(
+                tenant_id,
+                account_id,
+                request_id,
+                RESERVATION_STATES.SETTLED,
+                actual_usage
+            );
             return { ok: true, credits: this.accountOf(tenant_id, account_id).available };
+        });
+    }
+
+    // The upgrade comes first in every transaction that changes data, so a refused command upgrades nothing
+    private inTransaction<T>(work: () => T): T {
+        return withTransaction(() => {
+            ensureCurrentSchema();
+            return work();
         });
     }
 

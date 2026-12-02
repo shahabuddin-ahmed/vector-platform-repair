@@ -1,28 +1,25 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
     balanceOf,
+    createLegacyCopy,
     createTestDatabase,
+    hashOf,
     runCommand,
     TEST_ACCOUNT,
     type TestDatabase,
 } from "../../infra/test/test-database.ts";
 
-const LEGACY_DATABASE = join(import.meta.dirname, "../../../fixtures/legacy.sqlite");
 const LEGACY_ACCOUNT = { tenant_id: "legacy-a", account_id: "wallet" };
-
-const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 describe("rejected commands on a database that already holds data", () => {
     let database: TestDatabase;
     let hashBefore: string;
 
     beforeEach(() => {
-        database = createTestDatabase();
-        copyFileSync(LEGACY_DATABASE, database.path);
+        database = createLegacyCopy();
         hashBefore = hashOf(database.path);
     });
 

@@ -1,0 +1,313 @@
+Step 5: schema upgrade, tenant and account isolation, legacy data. The new tests written first, then the same tests after the change.
+node v24.20.0 | HEAD d3a5722 plus the uncommitted Step 5 files | 2026-12-02 09:29 UTC
+src/schema.sql, test/smoke.mjs, contract.json and fixtures (including legacy.sqlite) are identical to 843b5df: yes
+The only edits to this output: the repository folder is shown as <repo>, a scratch folder as <scratch>.
+
+== 1. Before: the new test files on the Step 4 code
+   70 tests, 38 fail. The 32 that pass already held (reads, refusals that change nothing, the old CLI's read-only
+   commands) and guard the change. The assertion details of each failure are left out here; they are the expected
+   rows of the tests, compared with the old behaviour.
+
+$ node --test --test-concurrency=1 src/infra/test/migration.integ.test.ts src/service/test/isolation.integ.test.ts src/controller/test/validation.integ.test.ts
+▶ rejected commands on a database that already holds data
+  ✔ answers INVALID_INPUT and leaves the file as it was: init with a negative grant (69.091667ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: init with a text grant (65.846208ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve of zero (68.900209ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve with a fraction (66.915583ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve with a null key (66.794916ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle without usage (67.031666ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle with negative usage (65.893916ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle with more usage than reserved (72.814542ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: a command that is null (65.346417ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: an account that does not exist (67.070875ms)
+  ✔ answers INSUFFICIENT with exit status 0 and leaves the file as it was: more than is available (67.413583ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: a reservation that does not exist (69.280042ms)
+  ✔ answers UNKNOWN_OPERATION with exit status 0 and leaves the file as it was: an operation that does not exist (65.866916ms)
+✔ rejected commands on a database that already holds data (879.514459ms)
+▶ commands that cannot be run
+  ✔ answers INVALID_INPUT with exit status 1 for text that is not JSON, without opening the database (65.433709ms)
+  ✔ does not create the database for an invalid command (65.773084ms)
+  ✔ does not create the database for an unknown operation (67.064833ms)
+  ✔ answers ERROR with exit status 1 when the database cannot be opened (64.669292ms)
+✔ commands that cannot be run (263.184417ms)
+▶ values at the edge of what is allowed
+  ✔ reserves exactly what is available (200.273334ms)
+  ✔ settles with no usage (267.7635ms)
+  ✔ settles with the whole amount (265.789083ms)
+  ✔ rejects more usage than was reserved, and the reservation can still be settled (395.6885ms)
+  ✔ settles without a key and with a null key (199.217667ms)
+  ✔ ignores fields the operation does not use (133.538333ms)
+  ✔ keeps the largest safe grant readable (201.735166ms)
+✔ values at the edge of what is allowed (1664.36425ms)
+▶ upgrading a copy of the legacy database
+  ✔ reads the old balances without changing the file (133.030416ms)
+  ✖ upgrades on the first accepted command and keeps every old row (69.222083ms)
+  ✖ settles the legacy reservation after the upgrade (132.453334ms)
+  ✖ leaves the three tables with foreign keys that name them, and nothing else (68.580375ms)
+  ✖ migrates once when ten first commands arrive together (148.587667ms)
+  ✖ keeps the upgrade when the response of the first command is lost, and answers the retry (136.156625ms)
+  ✔ undoes the whole upgrade when the first command fails after it (136.256166ms)
+  ✔ does not upgrade for a command that is refused (131.001709ms)
+✖ upgrading a copy of the legacy database (956.318333ms)
+▶ a new database
+  ✖ starts at the new version (72.58225ms)
+  ✖ gets no tables from a command that only reads (66.915958ms)
+✖ a new database (139.786042ms)
+▶ legacy databases the upgrade must not touch
+  ✖ refuses to write, and changes nothing, with a negative balance (72.214833ms)
+  ✖ refuses to write, and changes nothing, with a fractional balance (74.412417ms)
+  ✖ refuses to write, and changes nothing, with a balance that is text (77.379875ms)
+  ✖ refuses to write, and changes nothing, with balances that add up to more than the largest safe number (77.192958ms)
+  ✖ refuses to write, and changes nothing, with a reserved balance that differs from the open reservations (74.70125ms)
+  ✖ refuses to write, and changes nothing, with more spent than the settled reservations (78.236917ms)
+  ✖ refuses to write, and changes nothing, with a reservation for an account that does not exist (77.823709ms)
+  ✖ refuses to write, and changes nothing, with a reservation in an unknown state (73.623333ms)
+  ✖ refuses to write, and changes nothing, with a reservation with a fractional amount (74.630583ms)
+  ✖ refuses to write, and changes nothing, with a result that belongs to no reservation (74.575458ms)
+  ✖ refuses to write, and changes nothing, with a result that is not JSON (76.113958ms)
+  ✖ refuses to write, and changes nothing, with an index nobody knows (72.730458ms)
+  ✖ refuses to write, and changes nothing, with a trigger nobody knows (76.115375ms)
+  ✖ refuses to write, and changes nothing, with a column nobody knows (74.924959ms)
+  ✔ still reads the balances of accounts that are fine (67.429166ms)
+  ✖ answers SCHEMA_UNSUPPORTED for a database from a newer version, for reads and writes (72.072959ms)
+✖ legacy databases the upgrade must not touch (1194.972792ms)
+▶ old data that looks odd but is valid
+  ✖ is upgraded without losing a row or changing a number (439.801875ms)
+  ✖ keeps the grant equation exact at the largest safe number (490.626375ms)
+✖ old data that looks odd but is valid (930.677417ms)
+▶ an old command line against an upgraded database
+  ✔ cannot change anything: init of an account that exists (100.362125ms)
+  ✖ cannot change anything: init of a new account (104.200291ms)
+  ✖ cannot change anything: reserve with a new key (106.061083ms)
+  ✔ cannot change anything: reserve with a key the new program stored (99.860292ms)
+  ✖ cannot change anything: settle of the legacy reservation (99.950291ms)
+  ✔ cannot change anything: settle of a reservation that does not exist (100.21475ms)
+  ✖ cannot change anything when it was already running before the upgrade (2125.549875ms)
+✖ an old command line against an upgraded database (2736.86025ms)
+▶ the rules the upgraded database keeps itself
+  ✖ refuses an update from a connection that is not this program (83.561458ms)
+  ✖ refuses balances that do not add up to the grant, or that are negative (67.074375ms)
+  ✖ refuses a result or a reservation that points into another scope (67.284375ms)
+✖ the rules the upgraded database keeps itself (218.212042ms)
+▶ tenants and accounts that use the same names
+  ✖ keeps the same request ID and key apart in two tenants (465.228083ms)
+  ✖ keeps the same request ID and key apart in two accounts of one tenant (463.314166ms)
+  ✖ never answers a tenant with the stored result of another (397.134958ms)
+  ✖ does not let a tenant settle the reservation of another (460.42925ms)
+  ✖ does not let an account settle the reservation of another account of the same tenant (467.098958ms)
+  ✖ does not close a reservation when the settling scope has no account (391.30325ms)
+  ✖ settles each tenant's own reservation when both use the same request ID (527.430833ms)
+  ✔ leaves the wallet unchanged when a request ID is used again in the same scope with other data (394.2855ms)
+✖ tenants and accounts that use the same names (3567.196792ms)
+ℹ tests 70
+ℹ suites 10
+ℹ pass 32
+ℹ fail 38
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+
+== 2. What the fence is for: the supplied old command line against an upgraded copy of legacy.sqlite
+   (scratch script, not in the repository; the second half drops the two fence triggers by hand)
+
+== upgraded database WITH the fence triggers
+before           : legacy-b {"available":100,"reserved":0,"spent":0}, 1 reservation rows
+old reserve 10   : exit 2 {"ok":false,"code":"ERROR","detail":"no such function: credit_writer_v2"}
+after            : legacy-b {"available":100,"reserved":0,"spent":0}, 1 reservation rows
+old settle legacy-job 25: exit 2 {"ok":false,"code":"ERROR","detail":"no such function: credit_writer_v2"}
+legacy-a / job   : {"available":60,"reserved":40,"spent":0} {"state":"reserved"}
+
+== upgraded database WITHOUT the fence triggers
+before           : legacy-b {"available":100,"reserved":0,"spent":0}, 1 reservation rows
+old reserve 10   : exit 2 {"ok":false,"code":"ERROR","detail":"table reservations has 6 columns but 5 values were supplied"}
+after            : legacy-b {"available":90,"reserved":10,"spent":0}, 1 reservation rows
+old settle legacy-job 25: exit 0 {"ok":true,"credits":75}
+legacy-a / job   : {"available":75,"reserved":0,"spent":25} {"state":"settled"}
+
+== 3. Outputs of the Step 4 code and the Step 5 code on the same 73 command runs (a scratch script, stdout and exit status only)
+   Two differences: the second settlement of one reservation (Step 6 will answer it without charging) now fails on a
+   database rule and is undone, so the balance after it is correct (70/0/30, was 110/-70/60).
+
+compared 73 command runs, 2 differences
+
+== 4. After: the whole suite on the changed code
+
+$ npm test
+
+> test
+> node test/smoke.mjs && node --test --test-concurrency=1 "src/**/*.test.ts"
+
+Happy path smoke passed. This is not a release acceptance suite.
+▶ checking a command
+  ✔ rejects command in null (0.852667ms)
+  ✔ rejects tenant_id in {"op":"init","account_id":"wallet","credits":100} (0.071541ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":"","account_id":"wallet","credits":100} (0.059ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":1,"account_id":"wallet","credits":100} (0.05ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":null,"account_id":"wallet","credits":100} (0.0465ms)
+  ✔ rejects tenant_id in {"op":"init","tenant_id":"\ud800","account_id":"wallet","credits":100} (0.045833ms)
+  ✔ rejects account_id in {"op":"init","tenant_id":"a","credits":100} (0.046833ms)
+  ✔ rejects account_id in {"op":"init","tenant_id":"a","account_id":"","credits":100} (0.047833ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet"} (0.081125ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":0} (0.082208ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":-5} (0.045375ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":10.5} (0.033458ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":"lots"} (0.0275ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":"100"} (0.023875ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":null} (0.024125ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":true} (0.035334ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":9007199254740992} (0.024042ms)
+  ✔ rejects credits in {"op":"init","tenant_id":"a","account_id":"wallet","credits":1e+300} (0.0235ms)
+  ✔ rejects tenant_id in {"op":"balance","account_id":"wallet"} (0.02775ms)
+  ✔ rejects account_id in {"op":"balance","tenant_id":"a","account_id":7} (0.029041ms)
+  ✔ rejects request_id in {"op":"reserve","tenant_id":"a","account_id":"wallet","idempotency_key":"k1","amount":70} (0.037459ms)
+  ✔ rejects request_id in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"","idempotency_key":"k1","amount":70} (0.056375ms)
+  ✔ rejects request_id in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":5,"idempotency_key":"k1","amount":70} (0.030792ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","amount":70} (0.029958ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":null,"amount":70} (0.031833ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"","amount":70} (0.028917ms)
+  ✔ rejects idempotency_key in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":7,"amount":70} (0.02825ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1"} (0.026333ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":-50} (0.029ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":0} (0.028167ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":0.5} (0.028417ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":"70"} (0.028167ms)
+  ✔ rejects amount in {"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":9007199254740992} (0.027875ms)
+  ✔ rejects request_id in {"op":"settle","tenant_id":"a","account_id":"wallet","idempotency_key":"s1","actual_usage":30} (0.033083ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1"} (0.045458ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":-50} (0.031583ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":0.5} (0.028333ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":"30"} (0.030667ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":null} (0.028542ms)
+  ✔ rejects actual_usage in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":9007199254740992} (0.033833ms)
+  ✔ rejects idempotency_key in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"","actual_usage":30} (0.0275ms)
+  ✔ rejects idempotency_key in {"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":5,"actual_usage":30} (0.033ms)
+  ✔ answers UNKNOWN_OPERATION for {} (0.068375ms)
+  ✔ answers UNKNOWN_OPERATION for {"op":"transfer"} (0.029541ms)
+  ✔ answers UNKNOWN_OPERATION for {"op":5} (0.026792ms)
+  ✔ answers UNKNOWN_OPERATION for {"op":"INIT"} (0.031166ms)
+  ✔ answers UNKNOWN_OPERATION for [] (0.026708ms)
+  ✔ answers UNKNOWN_OPERATION for 7 (0.026875ms)
+  ✔ answers UNKNOWN_OPERATION for "text" (0.027042ms)
+  ✔ answers UNKNOWN_OPERATION for true (0.055167ms)
+  ✔ keeps only the fields the operation uses (0.402167ms)
+  ✔ accepts the smallest and largest values (0.058292ms)
+  ✔ accepts a settlement without a key, or with a null key (0.041291ms)
+✔ checking a command (4.256291ms)
+▶ rejected commands on a database that already holds data
+  ✔ answers INVALID_INPUT and leaves the file as it was: init with a negative grant (72.684042ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: init with a text grant (68.833209ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve of zero (68.129625ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve with a fraction (68.641083ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: reserve with a null key (68.00225ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle without usage (67.624958ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle with negative usage (67.820667ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: settle with more usage than reserved (68.642167ms)
+  ✔ answers INVALID_INPUT and leaves the file as it was: a command that is null (68.816459ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: an account that does not exist (67.3685ms)
+  ✔ answers INSUFFICIENT with exit status 0 and leaves the file as it was: more than is available (70.663166ms)
+  ✔ answers NOT_FOUND with exit status 0 and leaves the file as it was: a reservation that does not exist (69.868416ms)
+  ✔ answers UNKNOWN_OPERATION with exit status 0 and leaves the file as it was: an operation that does not exist (67.014917ms)
+✔ rejected commands on a database that already holds data (895.386333ms)
+▶ commands that cannot be run
+  ✔ answers INVALID_INPUT with exit status 1 for text that is not JSON, without opening the database (65.411875ms)
+  ✔ does not create the database for an invalid command (67.691417ms)
+  ✔ does not create the database for an unknown operation (66.414834ms)
+  ✔ answers ERROR with exit status 1 when the database cannot be opened (66.286208ms)
+✔ commands that cannot be run (266.044959ms)
+▶ values at the edge of what is allowed
+  ✔ reserves exactly what is available (203.866625ms)
+  ✔ settles with no usage (272.802541ms)
+  ✔ settles with the whole amount (272.485417ms)
+  ✔ rejects more usage than was reserved, and the reservation can still be settled (404.919ms)
+  ✔ settles without a key and with a null key (203.773584ms)
+  ✔ ignores fields the operation does not use (134.428541ms)
+  ✔ keeps the largest safe grant readable (203.126875ms)
+✔ values at the edge of what is allowed (1695.77375ms)
+▶ upgrading a copy of the legacy database
+  ✔ reads the old balances without changing the file (138.876125ms)
+  ✔ upgrades on the first accepted command and keeps every old row (71.130791ms)
+  ✔ settles the legacy reservation after the upgrade (138.484625ms)
+  ✔ leaves the three tables with foreign keys that name them, and nothing else (70.833875ms)
+  ✔ migrates once when ten first commands arrive together (171.751625ms)
+  ✔ keeps the upgrade when the response of the first command is lost, and answers the retry (138.853459ms)
+  ✔ undoes the whole upgrade when the first command fails after it (141.21525ms)
+  ✔ does not upgrade for a command that is refused (143.566875ms)
+✔ upgrading a copy of the legacy database (1015.707292ms)
+▶ a new database
+  ✔ starts at the new version (71.567042ms)
+  ✔ gets no tables from a command that only reads (69.124958ms)
+✔ a new database (140.893458ms)
+▶ legacy databases the upgrade must not touch
+  ✔ refuses to write, and changes nothing, with a negative balance (76.759792ms)
+  ✔ refuses to write, and changes nothing, with a fractional balance (78.521959ms)
+  ✔ refuses to write, and changes nothing, with a balance that is text (78.73475ms)
+  ✔ refuses to write, and changes nothing, with balances that add up to more than the largest safe number (78.769458ms)
+  ✔ refuses to write, and changes nothing, with a reserved balance that differs from the open reservations (78.105791ms)
+  ✔ refuses to write, and changes nothing, with more spent than the settled reservations (74.890875ms)
+  ✔ refuses to write, and changes nothing, with a reservation for an account that does not exist (76.563291ms)
+  ✔ refuses to write, and changes nothing, with a reservation in an unknown state (76.240875ms)
+  ✔ refuses to write, and changes nothing, with a reservation with a fractional amount (79.804667ms)
+  ✔ refuses to write, and changes nothing, with a result that belongs to no reservation (76.076167ms)
+  ✔ refuses to write, and changes nothing, with a result that is not JSON (77.492334ms)
+  ✔ refuses to write, and changes nothing, with an index nobody knows (76.377375ms)
+  ✔ refuses to write, and changes nothing, with a trigger nobody knows (75.877084ms)
+  ✔ refuses to write, and changes nothing, with a column nobody knows (77.371792ms)
+  ✔ still reads the balances of accounts that are fine (68.481292ms)
+  ✔ answers SCHEMA_UNSUPPORTED for a database from a newer version, for reads and writes (72.094791ms)
+✔ legacy databases the upgrade must not touch (1222.877291ms)
+▶ old data that looks odd but is valid
+  ✔ is upgraded without losing a row or changing a number (411.209042ms)
+  ✔ keeps the grant equation exact at the largest safe number (651.858334ms)
+✔ old data that looks odd but is valid (1063.225333ms)
+▶ an old command line against an upgraded database
+  ✔ cannot change anything: init of an account that exists (106.782834ms)
+  ✔ cannot change anything: init of a new account (101.21775ms)
+  ✔ cannot change anything: reserve with a new key (105.790916ms)
+  ✔ cannot change anything: reserve with a key the new program stored (104.528334ms)
+  ✔ cannot change anything: settle of the legacy reservation (105.627584ms)
+  ✔ cannot change anything: settle of a reservation that does not exist (104.870666ms)
+  ✔ cannot change anything when it was already running before the upgrade (2118.660417ms)
+✔ an old command line against an upgraded database (2747.923084ms)
+▶ the rules the upgraded database keeps itself
+  ✔ refuses an update from a connection that is not this program (82.303833ms)
+  ✔ refuses balances that do not add up to the grant, or that are negative (69.566333ms)
+  ✔ refuses a result or a reservation that points into another scope (69.334ms)
+✔ the rules the upgraded database keeps itself (221.402625ms)
+▶ failed and interrupted commands
+  ✔ undoes a reserve that fails after the account update (339.424042ms)
+  ✔ undoes a settle that fails after the account update (402.341959ms)
+  ✔ undoes a reserve whose result cannot be stored (338.11125ms)
+  ✔ keeps a reserve whose response is lost, and answers the retry without charging again (338.946125ms)
+  ✔ keeps a settle whose response is lost (267.794708ms)
+  ✔ leaves nothing behind when a process is killed during a command (799.049792ms)
+  ✔ answers BUSY, and changes nothing, when another writer holds the lock past the timeout (11100.271625ms)
+✔ failed and interrupted commands (13586.924791ms)
+▶ competing commands
+  ✔ lets only one of two processes reserve 70 of 100 credits (1266.968708ms)
+  ✔ lets only one of ten processes reserve 70 of 100 credits (1482.137833ms)
+  ✔ queues ten processes that each hold the database for 200 ms (2560.104459ms)
+  ✔ charges once when the same command arrives twice at once (1351.248541ms)
+  ✔ answers a balance read with the committed state while a write is paused (1242.770541ms)
+✔ competing commands (7904.118ms)
+▶ first commands on a new database
+  ✔ lets eight processes initialise the same account at once (116.513875ms)
+✔ first commands on a new database (116.668583ms)
+▶ tenants and accounts that use the same names
+  ✔ keeps the same request ID and key apart in two tenants (476.169084ms)
+  ✔ keeps the same request ID and key apart in two accounts of one tenant (478.542875ms)
+  ✔ never answers a tenant with the stored result of another (402.005291ms)
+  ✔ does not let a tenant settle the reservation of another (469.902833ms)
+  ✔ does not let an account settle the reservation of another account of the same tenant (471.277125ms)
+  ✔ does not close a reservation when the settling scope has no account (403.465834ms)
+  ✔ settles each tenant's own reservation when both use the same request ID (543.429ms)
+  ✔ leaves the wallet unchanged when a request ID is used again in the same scope with other data (402.605375ms)
+✔ tenants and accounts that use the same names (3648.401833ms)
+ℹ tests 136
+ℹ suites 14
+ℹ pass 136
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34965.489375
+exit status: 0
