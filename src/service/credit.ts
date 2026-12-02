@@ -1,8 +1,8 @@
 import { ERROR_CODES, FAULT_POINTS, GRANT_SOURCES, OPERATIONS, RESERVATION_STATES } from "../constant.ts";
-import { BadRequestException, RejectedException } from "../exception/command-exception.ts";
+import { BadRequestException, ConflictException, RejectedException } from "../exception/command-exception.ts";
 import { injectFailure, pause } from "../infra/fault.ts";
 import { accountsAreReadable, ensureCurrentSchema } from "../infra/migrator.ts";
-import { CreditRepo, type AccountInterface } from "../repo/credit.ts";
+import { CreditRepo, type AccountInterface, type ResultInterface } from "../repo/credit.ts";
 import { withTransaction } from "../repo/transaction.ts";
 
 // The fields are named as the command line receives them
@@ -23,7 +23,7 @@ export interface ReserveInput extends AccountScope {
 
 export interface SettleInput extends AccountScope {
     request_id: string;
-    // Checked, but not used until a settlement is tied to its key
+    // Left out or null: the settlement is still stored, under no key
     idempotency_key?: string | undefined;
     actual_usage: number;
 }
@@ -41,7 +41,17 @@ export interface BalanceView extends CreditView {
 
 export interface ReserveView extends CreditView {
     request_id: string;
+    // Present when the answer is an old result that nothing but its own text vouches for
+    legacy_unverified?: true;
 }
+
+// What the command line says about a command it will not run. Each names a rule and holds nothing of the command.
+const KEY_USED_ELSEWHERE = "The idempotency key was already used for a different command";
+const REQUEST_ID_USED_ELSEWHERE = "The request ID already holds a reservation of a different amount";
+const GRANT_DIFFERS = "The account already exists with a different grant";
+const USAGE_DIFFERS = "The reservation was already settled with different usage";
+const USAGE_UNKNOWN = "The reservation was settled before its usage was recorded";
+const RESULT_NOT_VERIFIABLE = "The stored result cannot be verified";
 
 export class CreditService {
     private readonly creditRepo: CreditRepo;
@@ -52,8 +62,11 @@ export class CreditService {
 
     init({ tenant_id, account_id, credits }: InitInput): CreditView {
         return this.inTransaction(() => {
-            if (!this.creditRepo.findAccount(tenant_id, account_id)) {
+            const existing = this.creditRepo.findGrant(tenant_id, account_id);
+            if (!existing) {
                 this.creditRepo.insertAccount(tenant_id, account_id, credits, GRANT_SOURCES.INIT);
+            } else if (existing.granted !== credits) {
+                throw new ConflictException(ERROR_CODES.E_CONFLICT, GRANT_DIFFERS);
             }
             return { ok: true, credits: this.accountOf(tenant_id, account_id).available };
         });
@@ -76,13 +89,32 @@ export class CreditService {
 
     reserve({ tenant_id, account_id, request_id, idempotency_key, amount }: ReserveInput): ReserveView {
         return this.inTransaction(() => {
-            const stored = this.creditRepo.findResult(tenant_id, account_id, idempotency_key);
-            if (stored) {
-                return JSON.parse(stored.resultJson);
+            // What this command asks for. A stored result is a repeat of it only when the payloads are equal.
+            const payload = JSON.stringify([OPERATIONS.RESERVE, request_id, amount]);
+            const keyed = this.creditRepo.findResult(tenant_id, account_id, idempotency_key);
+            if (keyed) {
+                return this.replayReserveByKey(keyed, tenant_id, account_id, request_id, amount, payload);
             }
             const account = this.creditRepo.findAccount(tenant_id, account_id);
             if (!account) {
                 throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
+            }
+            const reservation = this.creditRepo.findReservation(tenant_id, account_id, request_id);
+            if (reservation) {
+                if (reservation.amount !== amount) {
+                    throw new ConflictException(ERROR_CODES.E_CONFLICT, REQUEST_ID_USED_ELSEWHERE);
+                }
+                // The same request under a new key: answer as before, and let the new key answer the same
+                const response = this.storedReserveResponse(tenant_id, account_id, request_id, payload);
+                this.creditRepo.insertResult(
+                    tenant_id,
+                    account_id,
+                    idempotency_key,
+                    request_id,
+                    payload,
+                    JSON.stringify(response)
+                );
+                return response;
             }
             if (account.available < amount) {
                 throw new RejectedException(ERROR_CODES.E_INSUFFICIENT);
@@ -96,7 +128,6 @@ export class CreditService {
                 request_id,
                 credits: this.accountOf(tenant_id, account_id).available,
             };
-            const payload = JSON.stringify([OPERATIONS.RESERVE, request_id, amount]);
             this.creditRepo.insertResult(
                 tenant_id,
                 account_id,
@@ -109,15 +140,54 @@ export class CreditService {
         });
     }
 
-    settle({ tenant_id, account_id, request_id, actual_usage }: SettleInput): CreditView {
+    settle({ tenant_id, account_id, request_id, idempotency_key, actual_usage }: SettleInput): CreditView {
         return this.inTransaction(() => {
+            const payload = JSON.stringify([OPERATIONS.SETTLE, request_id, actual_usage]);
+            // Without a key there is nothing to look up: a null key never matches
+            const keyed =
+                idempotency_key === undefined
+                    ? undefined
+                    : this.creditRepo.findResult(tenant_id, account_id, idempotency_key);
+            if (keyed) {
+                if (keyed.payload !== payload) {
+                    throw new ConflictException(ERROR_CODES.E_CONFLICT, KEY_USED_ELSEWHERE);
+                }
+                return JSON.parse(keyed.resultJson);
+            }
             const reservation = this.creditRepo.findReservation(tenant_id, account_id, request_id);
             if (!reservation) {
                 throw new RejectedException(ERROR_CODES.E_NOT_FOUND);
             }
+            if (reservation.state === RESERVATION_STATES.SETTLED) {
+                // A second settlement never charges: it either repeats the first or is refused
+                if (reservation.actualUsage === null) {
+                    throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, USAGE_UNKNOWN);
+                }
+                if (reservation.actualUsage !== actual_usage) {
+                    throw new ConflictException(ERROR_CODES.E_CONFLICT, USAGE_DIFFERS);
+                }
+                const stored = this.creditRepo
+                    .findResultsOf(tenant_id, account_id, request_id)
+                    .find((result) => result.payload === payload);
+                if (!stored) {
+                    throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+                }
+                if (idempotency_key !== undefined) {
+                    this.creditRepo.insertResult(
+                        tenant_id,
+                        account_id,
+                        idempotency_key,
+                        request_id,
+                        payload,
+                        stored.resultJson
+                    );
+                }
+                return JSON.parse(stored.resultJson);
+            }
             if (actual_usage > reservation.amount) {
                 throw new BadRequestException("actual_usage must not be more than the reserved amount");
             }
+            pause();
             this.creditRepo.settleFunds(
                 tenant_id,
                 account_id,
@@ -133,7 +203,16 @@ export class CreditService {
                 RESERVATION_STATES.SETTLED,
                 actual_usage
             );
-            return { ok: true, credits: this.accountOf(tenant_id, account_id).available };
+            const response: CreditView = { ok: true, credits: this.accountOf(tenant_id, account_id).available };
+            this.creditRepo.insertResult(
+                tenant_id,
+                account_id,
+                idempotency_key ?? null,
+                request_id,
+                payload,
+                JSON.stringify(response)
+            );
+            return response;
         });
     }
 
@@ -148,5 +227,66 @@ export class CreditService {
     // The caller has just written the account, so it exists
     private accountOf(tenant: string, account: string): AccountInterface {
         return this.creditRepo.findAccount(tenant, account) as AccountInterface;
+    }
+
+    // A reserve whose key is already stored: a repeat if it is the same command, otherwise a conflict
+    private replayReserveByKey(
+        stored: ResultInterface,
+        tenant: string,
+        account: string,
+        requestId: string,
+        amount: number,
+        payload: string
+    ): ReserveView {
+        if (stored.payload === payload) {
+            return JSON.parse(stored.resultJson);
+        }
+        // A result of the old command line holds no payload. It is a repeat only for the reservation it belongs to.
+        const reservation =
+            stored.payload === null ? this.creditRepo.findReservation(tenant, account, stored.requestId) : undefined;
+        if (!reservation || stored.requestId !== requestId || reservation.amount !== amount) {
+            throw new ConflictException(ERROR_CODES.E_CONFLICT, KEY_USED_ELSEWHERE);
+        }
+        return this.legacyResponse(stored, requestId);
+    }
+
+    // The answer a reservation was first given, found by its request ID, for a repeat under a new key
+    private storedReserveResponse(tenant: string, account: string, requestId: string, payload: string): ReserveView {
+        const results = this.creditRepo.findResultsOf(tenant, account, requestId);
+        const own = results.find((result) => result.payload === payload);
+        if (own) {
+            return JSON.parse(own.resultJson);
+        }
+        // Several old results for one reservation cannot all be the original, and none is not an answer
+        const old = results.filter((result) => result.payload === null);
+        const [only] = old;
+        if (old.length !== 1 || !only) {
+            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+        }
+        return this.legacyResponse(only, requestId);
+    }
+
+    // The stored text is not trusted: it is returned only if it is exactly what a successful reserve answered
+    private legacyResponse(stored: ResultInterface, requestId: string): ReserveView {
+        let parsed: Record<string, unknown>;
+        try {
+            parsed = JSON.parse(stored.resultJson);
+        } catch {
+            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+        }
+        const credits = parsed?.credits;
+        const isAnswer =
+            typeof parsed === "object" &&
+            parsed !== null &&
+            !Array.isArray(parsed) &&
+            parsed.ok === true &&
+            parsed.request_id === requestId &&
+            typeof credits === "number" &&
+            Number.isSafeInteger(credits) &&
+            credits >= 0;
+        if (!isAnswer) {
+            throw new ConflictException(ERROR_CODES.E_UNVERIFIABLE, RESULT_NOT_VERIFIABLE);
+        }
+        return { ...(parsed as unknown as ReserveView), legacy_unverified: true };
     }
 }

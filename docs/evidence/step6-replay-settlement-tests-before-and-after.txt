@@ -1,0 +1,101 @@
+Step 6: idempotency, settlement retries and legacy replay. Run on 2026-12-02, Node v24.20.0.
+
+1. Tests written first, run against the Step 5 code (idempotency, settlement and concurrency test files)
+ℹ tests 80
+ℹ pass 16
+ℹ fail 64
+(80 tests = 6 that existed + 74 new. 64 of the 74 new tests failed; the 10 that passed check behaviour Step 5 already had.)
+Failing tests:
+    ✖ answers the first settlement again when a null key is followed by a null key
+    ✖ answers the first settlement again when a null key is followed by key s1
+    ✖ answers the first settlement again when a null key is followed by key s2
+    ✖ answers the first settlement again when a null key is followed by no key
+    ✖ answers the first settlement again when key s1 is followed by a null key
+    ✖ answers the first settlement again when key s1 is followed by key s1
+    ✖ answers the first settlement again when key s1 is followed by key s2
+    ✖ answers the first settlement again when key s1 is followed by no key
+    ✖ answers the first settlement again when no key is followed by a null key
+    ✖ answers the first settlement again when no key is followed by key s1
+    ✖ answers the first settlement again when no key is followed by key s2
+    ✖ answers the first settlement again when no key is followed by no key
+    ✖ cannot say which of two old results was the original
+    ✖ cannot verify a reservation that has no stored result
+    ✖ does not replay a result with a balance above the largest safe number
+    ✖ does not replay a result with a balance that is text
+    ✖ does not replay a result with a body that is not an answer to a reservation
+    ✖ does not replay a result with a failure
+    ✖ does not replay a result with a fractional balance
+    ✖ does not replay a result with a list
+    ✖ does not replay a result with a negative balance
+    ✖ does not replay a result with another request ID
+    ✖ does not replay a result with no balance
+    ✖ does not replay a result with null
+    ✖ does not replay a result with text that is not JSON
+    ✖ finds a result with no key by its request ID, and never by a key
+    ✖ rejects it when a null key is followed by a null key, and changes nothing
+    ✖ rejects it when a null key is followed by key s1, and changes nothing
+    ✖ rejects it when a null key is followed by key s2, and changes nothing
+    ✖ rejects it when a null key is followed by no key, and changes nothing
+    ✖ rejects it when key s1 is followed by a null key, and changes nothing
+    ✖ rejects it when key s1 is followed by key s1, and changes nothing
+    ✖ rejects it when key s1 is followed by key s2, and changes nothing
+    ✖ rejects it when key s1 is followed by no key, and changes nothing
+    ✖ rejects it when no key is followed by a null key, and changes nothing
+    ✖ rejects it when no key is followed by key s1, and changes nothing
+    ✖ rejects it when no key is followed by key s2, and changes nothing
+    ✖ rejects it when no key is followed by no key, and changes nothing
+  ✖ accepts one of two reservations that use the same key for different amounts
+  ✖ accepts one of two reservations that use the same request ID with other keys and amounts
+  ✖ accepts one of two settlements of one reservation with different usage
+  ✖ answers a retry after the response was lost, with the same, a new or no key
+  ✖ answers the same request ID and amount under a new key with the original result, without a second debit
+  ✖ answers the same request under a new key with the old result, and binds the new key beside it
+  ✖ cannot say what an old settled reservation was settled with, so it answers neither way
+  ✖ charges once when two settlements with the same usage and different keys arrive together
+  ✖ compares an upgraded legacy account with the grant its balances add up to
+  ✖ does not let a key that holds a settlement be used for a reservation
+  ✖ does not let the key of a reservation be used for a settlement
+  ✖ exits with the lost-response status for a replay too, and changes nothing
+  ✖ explains a conflict with a fixed text that holds nothing of the command
+  ✖ keeps answering with the result of the time, after the account has moved on
+  ✖ lets only one of two different grants through when they arrive together
+  ✖ names the rule in a conflict and nothing from the command
+  ✖ never charges twice, whatever order keys and usage come in
+  ✖ rejects a key that comes back with another amount, and changes nothing
+  ✖ rejects a key that comes back with another request ID, and changes nothing
+  ✖ rejects a request ID that comes back with another amount under a new key, and claims no key
+  ✖ rejects an old key that comes back with another amount or request ID, and leaves the file as it was
+  ✖ rejects another grant and changes nothing
+  ✖ rejects the same request under a new key with another amount, and leaves the file as it was
+  ✖ replays an old result for the request it belongs to, marked as unverified
+  ✖ sent again with other usage
+  ✖ sent again with the same usage
+  ✖ settles the old reservation once and answers every retry with that settlement
+  ✖ waits for ASSESSMENT_DELAY_MS before it changes anything
+  ✖ whose text cannot be trusted
+  ✖ with no key, a second result or no result at all
+
+2. The same three files with VECTOR_CLI set to the supplied original command line
+ℹ tests 80
+ℹ pass 8
+ℹ fail 72
+
+3. After the change: npm test, three runs
+ℹ tests 218 / pass 218 / fail 0  (run 1, with 3 existing balance tests caught and fixed first: see step 4)
+ℹ tests 218 / pass 218 / fail 0  (run 2)
+ℹ tests 218 / pass 218 / fail 0  (run 3)
+lint, format:check: pass. Supplied files (test/smoke.mjs, src/schema.sql, contract.json, fixtures): identical to 843b5df.
+fixtures/legacy.sqlite SHA-256 starts c98d74ceae6f (unchanged).
+
+4. A mistake the existing tests caught
+The first version read the grant in the shared account query. 'balance' also reads databases still in the old layout,
+which have no 'granted' column, so 3 existing balance tests failed (215 of 218). The grant now has its own query.
+
+5. Walk-through on copies (nothing written to fixtures/legacy.sqlite)
+legacy-a balance                              {ok, credits 60, available 60, reserved 40, spent 0}
+reserve legacy-job again with the old key     {ok, request_id legacy-job, credits 60, legacy_unverified true}
+settle legacy-job usage 25 (key legacy-settle-1)  {ok, credits 75}
+same settlement again; then with no key       {ok, credits 75}, {ok, credits 75}
+settle again with usage 10                    CONFLICT, exit 2
+balance legacy-a / legacy-b                   75/0/25  and  100/0/0
+contract example: init 100, reserve 70 (credits 30), settle 30 (credits 70), settle 30 with a new key (credits 70), balance 70/0/30

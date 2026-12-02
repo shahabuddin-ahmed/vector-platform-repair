@@ -124,3 +124,77 @@ describe("first commands on a new database", () => {
         );
     });
 });
+
+describe("commands that contradict each other arriving together", () => {
+    let database: TestDatabase;
+
+    beforeEach(async () => {
+        database = createTestDatabase();
+        await runCommand(database.path, { op: "init", ...TEST_ACCOUNT, credits: 100 });
+    });
+
+    afterEach(() => database.remove());
+
+    const reserve = (requestId: string, key: string, amount: number, settings: Record<string, string> = {}) =>
+        runCommand(
+            database.path,
+            { op: "reserve", ...TEST_ACCOUNT, request_id: requestId, idempotency_key: key, amount },
+            settings
+        );
+
+    const settle = (usage: number, key: string) =>
+        runCommand(
+            database.path,
+            { op: "settle", ...TEST_ACCOUNT, request_id: "r1", idempotency_key: key, actual_usage: usage },
+            { ASSESSMENT_DELAY_MS: OVERLAP_DELAY_MS }
+        );
+
+    const balance = async () => (await runCommand(database.path, { op: "balance", ...TEST_ACCOUNT })).output;
+
+    const outcomeOf = ({ output }: { output: Record<string, unknown> }) => (output.ok === true ? "ok" : output.code);
+
+    const overlap = { ASSESSMENT_DELAY_MS: OVERLAP_DELAY_MS };
+
+    it("accepts one of two reservations that use the same key for different amounts", async () => {
+        const results = await Promise.all([reserve("r1", "k1", 40, overlap), reserve("r1", "k1", 70, overlap)]);
+
+        const winner = results.find(({ output }) => output.ok === true)?.output.credits as number;
+        assert.deepEqual(
+            { outcomes: results.map(outcomeOf).sort(), balance: await balance() },
+            { outcomes: ["CONFLICT", "ok"], balance: balanceOf(winner, 100 - winner) }
+        );
+    });
+
+    it("accepts one of two reservations that use the same request ID with other keys and amounts", async () => {
+        const results = await Promise.all([reserve("r1", "k1", 40, overlap), reserve("r1", "k2", 70, overlap)]);
+
+        const winner = results.find(({ output }) => output.ok === true)?.output.credits as number;
+        assert.deepEqual(
+            { outcomes: results.map(outcomeOf).sort(), balance: await balance() },
+            { outcomes: ["CONFLICT", "ok"], balance: balanceOf(winner, 100 - winner) }
+        );
+    });
+
+    it("accepts one of two settlements of one reservation with different usage", async () => {
+        await reserve("r1", "k1", 70);
+
+        const results = await Promise.all([settle(30, "s1"), settle(10, "s2")]);
+
+        const winner = results.find(({ output }) => output.ok === true)?.output.credits as number;
+        assert.deepEqual(
+            { outcomes: results.map(outcomeOf).sort(), balance: await balance() },
+            { outcomes: ["CONFLICT", "ok"], balance: balanceOf(winner, 0, 100 - winner) }
+        );
+    });
+
+    it("charges once when two settlements with the same usage and different keys arrive together", async () => {
+        await reserve("r1", "k1", 70);
+
+        const results = await Promise.all([settle(30, "s1"), settle(30, "s2")]);
+
+        assert.deepEqual(
+            { answers: results.map(({ output }) => output), balance: await balance() },
+            { answers: Array(2).fill({ ok: true, credits: 70 }), balance: balanceOf(70, 0, 30) }
+        );
+    });
+});

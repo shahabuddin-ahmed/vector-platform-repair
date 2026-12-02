@@ -28,6 +28,13 @@ export class BadRequestException extends CommandException {
     }
 }
 
+// CONFLICT or UNVERIFIABLE. The detail names the rule, never a value of the command.
+export class ConflictException extends CommandException {
+    constructor(code: ERROR_CODES, detail: string) {
+        super(code, EXIT_STATUS.FAILED, detail);
+    }
+}
+
 // The command is fine, but the database cannot take it now
 export class UnavailableException extends CommandException {
     constructor(code: ERROR_CODES, detail?: string) {

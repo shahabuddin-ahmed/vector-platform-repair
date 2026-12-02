@@ -19,7 +19,8 @@ export interface ReservationInterface {
 }
 
 export interface ResultInterface {
-    opKey: string;
+    // Null for a settlement sent without a key, and for an old result stored for a null key
+    opKey: string | null;
     requestId: string;
     // What the command was, to tell a replay from a different command that reuses the key. Null for old results.
     payload: string | null;
@@ -31,6 +32,13 @@ export class CreditRepo {
         return getDatabase()
             .prepare("SELECT tenant, account, available, reserved, spent FROM accounts WHERE tenant=? AND account=?")
             .get(tenant, account) as AccountInterface | undefined;
+    }
+
+    // Only the upgraded layout has a grant, so the old-layout reads of `balance` must not ask for it
+    findGrant(tenant: string, account: string): { granted: number } | undefined {
+        return getDatabase()
+            .prepare("SELECT granted FROM accounts WHERE tenant=? AND account=?")
+            .get(tenant, account) as { granted: number } | undefined;
     }
 
     insertAccount(tenant: string, account: string, credits: number, grantSource: string) {
@@ -83,10 +91,19 @@ export class CreditRepo {
             .get(tenant, account, opKey) as ResultInterface | undefined;
     }
 
+    // Every result stored for one reservation, oldest first
+    findResultsOf(tenant: string, account: string, requestId: string): ResultInterface[] {
+        return getDatabase()
+            .prepare(
+                "SELECT op_key AS opKey, request_id AS requestId, payload, result_json AS resultJson FROM results WHERE tenant=? AND account=? AND request_id=? ORDER BY rowid"
+            )
+            .all(tenant, account, requestId) as unknown as ResultInterface[];
+    }
+
     insertResult(
         tenant: string,
         account: string,
-        opKey: string,
+        opKey: string | null,
         requestId: string,
         payload: string,
         resultJson: string
