@@ -1,0 +1,320 @@
+Step 2b: the regression tests, run against the unchanged baseline source.
+node v24.20.0 | HEAD 13012c8 plus uncommitted Step 2b files | 2026-12-02 07:20 UTC
+src/cli.mjs and src/schema.sql identical to 843b5df: yes
+The only edit to this output: the repository folder is shown as <repo>.
+Note added afterwards: the eight tests that fail below failed in all three runs on the original. A ninth,
+"lets eight processes initialise the same account at once", is a race: it failed in 6 of 60 separate runs and in
+one earlier full run, but passed in this one, so it counts as a guard rather than proof.
+
+$ npm test
+
+> test
+> node test/smoke.mjs && node --test --test-concurrency=1 "src/**/*.test.ts"
+
+Happy path smoke passed. This is not a release acceptance suite.
+▶ failed and interrupted commands
+  ✖ undoes a reserve that fails after the account update (109.751459ms)
+  ✖ undoes a settle that fails after the account update (148.5705ms)
+  ✖ undoes a reserve whose result cannot be stored (111.017875ms)
+  ✔ keeps a reserve whose response is lost, and answers the retry without charging again (177.210791ms)
+  ✔ keeps a settle whose response is lost (143.781792ms)
+  ✔ leaves nothing behind when a process is killed during a command (685.866458ms)
+  ✖ answers BUSY, and changes nothing, when another writer holds the lock past the timeout (10551.777708ms)
+✖ failed and interrupted commands (11929.110334ms)
+▶ competing commands
+  ✖ lets only one of two processes reserve 70 of 100 credits (1148.863667ms)
+  ✖ lets only one of ten processes reserve 70 of 100 credits (1170.825417ms)
+  ✖ queues ten processes that each hold the database for 200 ms (363.068292ms)
+  ✖ charges once when the same command arrives twice at once (1151.32775ms)
+  ✔ answers a balance read with the committed state while a write is paused (1141.04575ms)
+✖ competing commands (4976.046167ms)
+▶ first commands on a new database
+  ✔ lets eight processes initialise the same account at once (51.73975ms)
+✔ first commands on a new database (51.872833ms)
+ℹ tests 13
+ℹ suites 3
+ℹ pass 5
+ℹ fail 8
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 17105.825625
+
+✖ failing tests:
+
+test at src/service/test/atomicity.integ.test.ts:44:5
+✖ undoes a reserve that fails after the account update (109.751459ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      balance: {
+  +     available: 60,
+  +     credits: 60,
+  -     available: 100,
+  -     credits: 100,
+        ok: true,
+  +     reserved: 40,
+  -     reserved: 0,
+        spent: 0
+      },
+      exitStatus: 2,
+      output: {
+        code: 'ERROR',
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/atomicity.integ.test.ts:47:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1889:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'INJECTED_FAILURE:after-account-update' }, balance: { ok: true, credits: 60, available: 60, reserved: 40, spent: 0 } },
+    expected: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'INJECTED_FAILURE:after-account-update' }, balance: { ok: true, credits: 100, available: 100, reserved: 0, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/service/test/atomicity.integ.test.ts:63:5
+✖ undoes a settle that fails after the account update (148.5705ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      balance: {
+  +     available: 70,
+  +     credits: 70,
+  -     available: 30,
+  -     credits: 30,
+        ok: true,
+  +     reserved: 0,
+  +     spent: 30
+  -     reserved: 70,
+  -     spent: 0
+      },
+      exitStatus: 2,
+      output: {
+        code: 'ERROR',
+        detail: 'INJECTED_FAILURE:after-account-update',
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/atomicity.integ.test.ts:67:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'INJECTED_FAILURE:after-account-update' }, balance: { ok: true, credits: 70, available: 70, reserved: 0, spent: 30 } },
+    expected: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'INJECTED_FAILURE:after-account-update' }, balance: { ok: true, credits: 30, available: 30, reserved: 70, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/service/test/atomicity.integ.test.ts:83:5
+✖ undoes a reserve whose result cannot be stored (111.017875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    {
+      balance: {
+  +     available: 60,
+  +     credits: 60,
+  -     available: 100,
+  -     credits: 100,
+        ok: true,
+  +     reserved: 40,
+  -     reserved: 0,
+        spent: 0
+      },
+      exitStatus: 2,
+      output: {
+        code: 'ERROR',
+  ...
+      },
+  +   reservations: 1
+  -   reservations: 0
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/atomicity.integ.test.ts:95:20)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'result write refused' }, balance: { ok: true, credits: 60, available: 60, reserved: 40, spent: 0 }, reservations: 1 },
+    expected: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'result write refused' }, balance: { ok: true, credits: 100, available: 100, reserved: 0, spent: 0 }, reservations: 0 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/service/test/atomicity.integ.test.ts:162:5
+✖ answers BUSY, and changes nothing, when another writer holds the lock past the timeout (10551.777708ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    {
+      balance: {
+        available: 100,
+        credits: 100,
+        ok: true,
+  ...
+      output: {
+  +     code: 'ERROR',
+  +     detail: 'database is locked',
+  -     code: 'BUSY',
+        ok: false
+      },
+      waitedForTimeout: true
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/atomicity.integ.test.ts:176:16)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { exitStatus: 2, output: { ok: false, code: 'ERROR', detail: 'database is locked' }, waitedForTimeout: true, balance: { ok: true, credits: 100, available: 100, reserved: 0, spent: 0 } },
+    expected: { exitStatus: 2, output: { ok: false, code: 'BUSY' }, waitedForTimeout: true, balance: { ok: true, credits: 100, available: 100, reserved: 0, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/service/test/concurrency.integ.test.ts:37:5
+✖ lets only one of two processes reserve 70 of 100 credits (1148.863667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      answers: [
+  +     '0 reserved, credits -40',
+  -     '0 INSUFFICIENT',
+        '0 reserved, credits 30'
+      ],
+      balance: {
+  +     available: -40,
+  +     credits: -40,
+  -     available: 30,
+  -     credits: 30,
+        ok: true,
+  +     reserved: 140,
+  -     reserved: 70,
+        spent: 0
+      }
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/concurrency.integ.test.ts:41:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1889:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { answers: [ '0 reserved, credits -40', '0 reserved, credits 30' ], balance: { ok: true, credits: -40, available: -40, reserved: 140, spent: 0 } },
+    expected: { answers: [ '0 INSUFFICIENT', '0 reserved, credits 30' ], balance: { ok: true, credits: 30, available: 30, reserved: 70, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/service/test/concurrency.integ.test.ts:47:5
+✖ lets only one of ten processes reserve 70 of 100 credits (1170.825417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      answers: [
+  +     '0 reserved, credits -110',
+  +     '0 reserved, credits -180',
+  +     '0 reserved, credits -250',
+  +     '0 reserved, credits -390',
+  +     '0 reserved, credits -390',
+  +     '0 reserved, credits -40',
+  +     '0 reserved, credits -460',
+  +     '0 reserved, credits -530',
+  +     '0 reserved, credits -600',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+  -     '0 INSUFFICIENT',
+        '0 reserved, credits 30'
+      ],
+      balance: {
+  +     available: -600,
+  +     credits: -600,
+  -     available: 30,
+  -     credits: 30,
+        ok: true,
+  +     reserved: 700,
+  -     reserved: 70,
+        spent: 0
+      }
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/concurrency.integ.test.ts:50:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { answers: [ '0 reserved, credits -110', '0 reserved, credits -180', '0 reserved, credits -250', '0 reserved, credits -390', '0 reserved, credits -390', '0 reserved, credits -40', '0 reserved, credits -460', '0 reserved, credits -530', '0 reserved, credits -600', '0 reserved, credits 30' ], balance: { ok: true, credits: -600, available: -600, reserved: 700, spent: 0 } },
+    expected: { answers: [ '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 INSUFFICIENT', '0 reserved, credits 30' ], balance: { ok: true, credits: 30, available: 30, reserved: 70, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/service/test/concurrency.integ.test.ts:59:5
+✖ queues ten processes that each hold the database for 200 ms (363.068292ms)
+  AssertionError [ERR_ASSERTION]: took 286 ms: the processes overlapped
+      at TestContext.<anonymous> (file://<repo>/src/service/test/concurrency.integ.test.ts:74:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/service/test/concurrency.integ.test.ts:77:5
+✖ charges once when the same command arrives twice at once (1151.32775ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      answers: [
+  +     '2 ERROR',
+        '0 reserved, credits 60',
+  -     '0 reserved, credits 60'
+      ],
+      balance: {
+  +     available: 20,
+  +     credits: 20,
+  -     available: 60,
+  -     credits: 60,
+        ok: true,
+  +     reserved: 80,
+  -     reserved: 40,
+        spent: 0
+      }
+    }
+  
+      at TestContext.<anonymous> (file://<repo>/src/service/test/concurrency.integ.test.ts:83:16)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:969:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { answers: [ '2 ERROR', '0 reserved, credits 60' ], balance: { ok: true, credits: 20, available: 20, reserved: 80, spent: 0 } },
+    expected: { answers: [ '0 reserved, credits 60', '0 reserved, credits 60' ], balance: { ok: true, credits: 60, available: 60, reserved: 40, spent: 0 } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+exit status: 1

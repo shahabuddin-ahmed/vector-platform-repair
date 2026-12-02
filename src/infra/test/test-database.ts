@@ -21,6 +21,23 @@ export interface CommandResult {
     output: Record<string, unknown>;
 }
 
+export const TEST_ACCOUNT = { tenant_id: "a", account_id: "wallet" };
+
+// What the balance command answers for these amounts
+export const balanceOf = (available: number, reserved = 0, spent = 0) => ({
+    ok: true,
+    credits: available,
+    available,
+    reserved,
+    spent,
+});
+
+// How a reserve answered, on one line that reads well in a failure message
+export const answerOf = ({ exitStatus, output }: CommandResult): string => {
+    const answer = output.ok === true ? `reserved, credits ${output.credits}` : output.code;
+    return `${exitStatus} ${answer ?? output.noResult}`;
+};
+
 export const createTestDatabase = (): TestDatabase => {
     const folder = mkdtempSync(join(tmpdir(), "vector-test-"));
     return {
@@ -36,10 +53,12 @@ const environmentWith = (settings: Record<string, string>): NodeJS.ProcessEnv =>
 };
 
 // One command in its own process, as a caller runs it. Commands started together compete for the database.
+// With killAfterMs the process is killed that long after it starts, like a crash: its exit status is then null.
 export const runCommand = (
     databasePath: string,
     command: object,
-    settings: Record<string, string> = {}
+    settings: Record<string, string> = {},
+    killAfterMs?: number
 ): Promise<CommandResult> =>
     new Promise((done, fail) => {
         const child = spawn(process.execPath, [CLI_PATH, databasePath], {
@@ -51,8 +70,10 @@ export const runCommand = (
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
         child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+        const crash = killAfterMs === undefined ? undefined : setTimeout(() => child.kill("SIGKILL"), killAfterMs);
         child.on("error", fail);
         child.on("close", (exitStatus) => {
+            clearTimeout(crash);
             try {
                 done({ exitStatus, output: JSON.parse(stdout) });
             } catch {
