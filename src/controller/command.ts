@@ -42,6 +42,25 @@ const wholeNumberOf = (input: Input, field: string, minimum: number): number => 
     return value;
 };
 
+// JSON.parse rounds a number it cannot hold: 10.0000000000000001 arrives as 10, and 4503599627370496.5 as a whole number
+// too. The reviver sees the text of each number, so one whose text is not exactly a whole number becomes NaN, which no
+// field accepts. Whole numbers written another way, such as 10.0, 1e1 and 100e-1, stay.
+const isWholeNumberText = (text: string): boolean => {
+    const [, integerPart = "", fractionPart = "", exponent = "0"] =
+        /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text) ?? [];
+    const digits = integerPart + fractionPart;
+    const significant = digits.replace(/0+$/, "");
+    // The text is the significant digits times 10 to the power of shift
+    const shift = Number(exponent) - fractionPart.length + (digits.length - significant.length);
+    return significant === "" || shift >= 0;
+};
+
+// Reads the text of a command. It throws a SyntaxError when the text is not JSON.
+export const readJson = (text: string): unknown =>
+    JSON.parse(text, (_key, value, context?: { source?: string }) =>
+        typeof value === "number" && !isWholeNumberText(context?.source ?? "") ? Number.NaN : value
+    );
+
 export class CommandController {
     private readonly creditService: CreditService;
 

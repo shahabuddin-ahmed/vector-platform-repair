@@ -230,3 +230,56 @@ describe("values at the edge of what is allowed", () => {
         );
     });
 });
+
+describe("numbers the JSON parser would round", () => {
+    let database: TestDatabase;
+
+    beforeEach(() => {
+        database = createLegacyCopy();
+    });
+
+    afterEach(() => database.remove());
+
+    const A = '"tenant_id":"legacy-a","account_id":"wallet"';
+    const texts: [string, string][] = [
+        ["a grant", `{"op":"init",${A},"credits":100.00000000000000001}`],
+        [
+            "a reservation",
+            `{"op":"reserve","tenant_id":"legacy-b","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":10.0000000000000001}`,
+        ],
+        ["a settlement", `{"op":"settle",${A},"request_id":"legacy-job","actual_usage":24.999999999999999999}`],
+    ];
+
+    for (const [what, text] of texts) {
+        it(`rejects ${what} with a fraction the parser would round away, and leaves the file as it was`, async () => {
+            const hashBefore = hashOf(database.path);
+
+            const rejected = await runCommand(database.path, text);
+
+            assert.deepEqual(
+                {
+                    exitStatus: rejected.exitStatus,
+                    code: rejected.output.code,
+                    unchanged: hashOf(database.path) === hashBefore,
+                },
+                { exitStatus: 2, code: "INVALID_INPUT", unchanged: true }
+            );
+        });
+    }
+
+    it("still accepts a whole number written with a decimal point or an exponent", async () => {
+        const reserved = await runCommand(
+            database.path,
+            '{"op":"reserve","tenant_id":"legacy-b","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":1e1}'
+        );
+        const settled = await runCommand(
+            database.path,
+            `{"op":"settle","tenant_id":"legacy-a","account_id":"wallet","request_id":"legacy-job","actual_usage":25.0}`
+        );
+
+        assert.deepEqual(
+            { reserved: reserved.output, settled: settled.output },
+            { reserved: { ok: true, request_id: "r1", credits: 90 }, settled: { ok: true, credits: 75 } }
+        );
+    });
+});

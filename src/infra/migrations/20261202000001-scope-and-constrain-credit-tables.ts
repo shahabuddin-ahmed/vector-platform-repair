@@ -25,6 +25,15 @@ const OLD_COLUMNS: Record<string, string[]> = {
 // below a balance of at most LARGEST.
 const RULES: [string, string][] = [
     [
+        // The new commands accept only non-empty text, so a reservation under anything else could never be settled
+        "an account or reservation ID is empty or is not text",
+        `SELECT (SELECT count(*) FROM accounts
+                 WHERE typeof(tenant) <> 'text' OR typeof(account) <> 'text' OR tenant = '' OR account = '')
+              + (SELECT count(*) FROM reservations
+                 WHERE typeof(request_id) <> 'text' OR typeof(tenant) <> 'text' OR typeof(account) <> 'text'
+                    OR request_id = '' OR tenant = '' OR account = '') AS n`,
+    ],
+    [
         `an account balance is not a whole number from 0 to ${LARGEST}`,
         `SELECT count(*) AS n FROM accounts
          WHERE typeof(available) <> 'integer' OR typeof(reserved) <> 'integer' OR typeof(spent) <> 'integer'
@@ -144,6 +153,18 @@ const SWAP = `
     CREATE TRIGGER accounts_writer_fence BEFORE UPDATE ON accounts BEGIN SELECT ${WRITER_FENCE_FUNCTION}(); END;
     CREATE TRIGGER reservations_writer_fence BEFORE UPDATE ON reservations BEGIN SELECT ${WRITER_FENCE_FUNCTION}(); END;`;
 
+// Dropping an old table deletes the rows other tables link to it (ON DELETE CASCADE, SET NULL) and breaks views and
+// triggers that name it. The upgrade leaves unrelated tables alone, so it stops when something is related.
+const DEPENDENTS = `
+    SELECT count(*) AS n FROM sqlite_schema s
+    WHERE s.name NOT IN ('accounts', 'reservations', 'results') AND s.tbl_name NOT IN ('accounts', 'reservations', 'results')
+      AND (
+        (s.type = 'table' AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name) f
+                                      WHERE lower(f."table") IN ('accounts', 'reservations', 'results')))
+        OR (s.type IN ('view', 'trigger') AND (lower(s.sql) LIKE '%accounts%' OR lower(s.sql) LIKE '%reservations%'
+                                               OR lower(s.sql) LIKE '%results%'))
+      )`;
+
 const refuse = (problem: string): never => {
     // The text names the rule and nothing from the rows
     throw new UnavailableException(ERROR_CODES.E_MIGRATION_REFUSED, `The database cannot be upgraded: ${problem}`);
@@ -164,6 +185,9 @@ export const upgradeToVersion2 = (database: DatabaseSync): void => {
                         AND name NOT LIKE 'sqlite_autoindex_%'`;
     if (countOf(database, attached) > 0) {
         refuse("an old table has an index or trigger this upgrade does not know");
+    }
+    if (countOf(database, DEPENDENTS) > 0) {
+        refuse("a table, view or trigger outside the credit tables depends on an old table");
     }
     if ((database.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check !== "ok") {
         refuse("the database failed its integrity check");

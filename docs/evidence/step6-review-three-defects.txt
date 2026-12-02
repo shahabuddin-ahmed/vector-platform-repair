@@ -1,0 +1,61 @@
+Step 6 review (independent review, 2 December): three reported defects, reproduced before any change, then fixed.
+Node v24.20.0. Reproductions ran on scratch copies of fixtures/legacy.sqlite; the fixture itself is untouched (SHA-256 starts c98d74ceae6f).
+
+=== BEFORE: reproduction on the committed Step 6 code
+-- 1. silent data loss in the upgrade (init of a new tenant triggers it)
+another table with a foreign key to accounts, ON DELETE CASCADE, 2 rows   exit 0 {ok:true}   rows left in it: 0   (silent)
+same, ON DELETE SET NULL                                                   exit 0 {ok:true}   its tenant and account columns became NULL (silent)
+same, plain foreign key                                                    exit 2 MIGRATION_REFUSED, but with the unrelated text 'a stored row breaks a rule of the new tables'
+a view over accounts                                                       exit 2 ERROR 'error in view report: no such table: main.accounts' (raw database text)
+-- 2. legacy reservations the new commands cannot reach
+account ('','') with a reservation ('','','') of 10: upgrade exit 0; settle exit 2 INVALID_INPUT 'tenant_id must be a non-empty string'; balance the same.
+  The file keeps available 40, reserved 10 for ever.
+reservation whose request ID is binary data (x'7231'): upgrade exit 0; settle "r1" -> NOT_FOUND. Also stranded.
+-- 3. fractions the JSON parser rounds
+reserve amount 10.5                    INVALID_INPUT (a true fraction was already rejected)
+reserve amount 10.0000000000000001     exit 0 ok, stored 10
+reserve amount 9.9999999999999999      exit 0 ok, stored 10
+reserve amount 4503599627370496.5      exit 0, read as 4503599627370496
+settle usage 24.999999999999999999     exit 0 ok, spent 25
+init credits 100.00000000000000001     exit 0 ok, grant 100
+
+=== Regression tests written first, run on the committed Step 6 code (command.unit, validation, migration files)
+ℹ tests 86
+ℹ pass 72
+ℹ fail 14
+The unit file could not load: it imports readJson, which did not exist. Failing tests that could run:
+  ✖ refuses to write, and changes nothing, with a reservation whose request ID is binary data
+  ✖ refuses to write, and changes nothing, with a reservation with an empty request ID
+  ✖ refuses to write, and changes nothing, with a trigger of another table that writes to an old table
+  ✖ refuses to write, and changes nothing, with a view of an old table
+  ✖ refuses to write, and changes nothing, with an account whose tenant is binary data
+  ✖ refuses to write, and changes nothing, with an account with an empty name
+  ✖ refuses to write, and changes nothing, with an account with an empty tenant
+  ✖ refuses to write, and changes nothing, with another table that deletes its rows with an account
+  ✖ refuses to write, and changes nothing, with another table that forgets its account
+  ✖ refuses to write, and changes nothing, with another table with a plain foreign key to an old table
+  ✖ rejects a grant with a fraction the parser would round away, and leaves the file as it was
+  ✖ rejects a reservation with a fraction the parser would round away, and leaves the file as it was
+  ✖ rejects a settlement with a fraction the parser would round away, and leaves the file as it was
+✖ refuses to write, and changes nothing, with a reservation whose request ID is binary data
+✖ refuses to write, and changes nothing, with a reservation with an empty request ID
+✖ refuses to write, and changes nothing, with a trigger of another table that writes to an old table
+✖ refuses to write, and changes nothing, with a view of an old table
+✖ refuses to write, and changes nothing, with an account whose tenant is binary data
+✖ refuses to write, and changes nothing, with an account with an empty name
+✖ refuses to write, and changes nothing, with an account with an empty tenant
+✖ refuses to write, and changes nothing, with another table that deletes its rows with an account
+✖ refuses to write, and changes nothing, with another table that forgets its account
+✖ refuses to write, and changes nothing, with another table with a plain foreign key to an old table
+✖ rejects a grant with a fraction the parser would round away, and leaves the file as it was
+✖ rejects a reservation with a fraction the parser would round away, and leaves the file as it was
+✖ rejects a settlement with a fraction the parser would round away, and leaves the file as it was
+
+=== AFTER
+The three reproductions again:
+1. cascade, set null, plain foreign key, view: all exit 2 MIGRATION_REFUSED 'a table, view or trigger outside the credit tables depends on an old table'; the other table's rows and the file are unchanged, user_version stays 1.
+2. empty IDs, binary IDs, a NULL request ID: all exit 2 MIGRATION_REFUSED 'an account or reservation ID is empty or is not text'; user_version stays 1. A table and view unrelated to the credit tables still upgrade, rows kept.
+3. 10.5, 10.0000000000000001, 9.9999999999999999, 4503599627370496.5, 24.999999999999999999, 100.00000000000000001: exit 2 INVALID_INPUT, nothing stored.
+   Whole numbers written another way still work: 10.0 and 1e1 reserved 10 each; 25.0 settled.
+npm test: 274 of 274 pass in 3 runs (it was 218; 56 new tests). lint and format:check pass.
+git diff 843b5df on test/smoke.mjs, src/schema.sql, contract.json, fixtures: empty.

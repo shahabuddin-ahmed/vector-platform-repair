@@ -372,6 +372,64 @@ describe("legacy databases the upgrade must not touch", () => {
             "index or trigger",
         ],
         ["a column nobody knows", "ALTER TABLE accounts ADD COLUMN note TEXT", "columns"],
+        // The upgrade drops and rebuilds the old tables, so anything that depends on them would lose data or break
+        [
+            "another table that deletes its rows with an account",
+            `CREATE TABLE notes(id INTEGER PRIMARY KEY, tenant TEXT, account TEXT,
+                FOREIGN KEY(tenant, account) REFERENCES accounts(tenant, account) ON DELETE CASCADE);
+            INSERT INTO notes(tenant, account) VALUES('legacy-a', 'wallet')`,
+            "depends on an old table",
+        ],
+        [
+            "another table that forgets its account",
+            `CREATE TABLE notes(id INTEGER PRIMARY KEY, tenant TEXT, account TEXT,
+                FOREIGN KEY(tenant, account) REFERENCES accounts(tenant, account) ON DELETE SET NULL);
+            INSERT INTO notes(tenant, account) VALUES('legacy-a', 'wallet')`,
+            "depends on an old table",
+        ],
+        [
+            "another table with a plain foreign key to an old table",
+            `CREATE TABLE notes(id INTEGER PRIMARY KEY, request_id TEXT REFERENCES reservations(request_id));
+            INSERT INTO notes(request_id) VALUES('legacy-job')`,
+            "depends on an old table",
+        ],
+        [
+            "a view of an old table",
+            "CREATE VIEW report AS SELECT tenant, available FROM accounts",
+            "depends on an old table",
+        ],
+        [
+            "a trigger of another table that writes to an old table",
+            `CREATE TABLE audit(line TEXT);
+            CREATE TRIGGER audit_trail AFTER INSERT ON audit BEGIN UPDATE accounts SET spent = spent; END`,
+            "depends on an old table",
+        ],
+        // The new commands cannot name these, so reserved funds would be stranded after the upgrade
+        [
+            "an account with an empty tenant",
+            "INSERT INTO accounts VALUES('', 'wallet', 1, 0, 0)",
+            "empty or is not text",
+        ],
+        [
+            "an account with an empty name",
+            "INSERT INTO accounts VALUES('legacy-c', '', 1, 0, 0)",
+            "empty or is not text",
+        ],
+        [
+            "a reservation with an empty request ID",
+            "INSERT INTO accounts VALUES('legacy-c', 'wallet', 0, 10, 0); INSERT INTO reservations VALUES('', 'legacy-c', 'wallet', 10, 'reserved')",
+            "empty or is not text",
+        ],
+        [
+            "a reservation whose request ID is binary data",
+            "INSERT INTO accounts VALUES('legacy-c', 'wallet', 0, 10, 0); INSERT INTO reservations VALUES(x'7231', 'legacy-c', 'wallet', 10, 'reserved')",
+            "empty or is not text",
+        ],
+        [
+            "an account whose tenant is binary data",
+            "INSERT INTO accounts VALUES(x'6162', 'wallet', 1, 0, 0)",
+            "empty or is not text",
+        ],
         [
             "open reservations that add up to more than 64 bits",
             `INSERT INTO accounts VALUES('wide','w',0,${MAX},0);${reservationsOf("wide", "reserved", MANY_LARGEST)}`,
@@ -464,7 +522,6 @@ describe("old data that looks odd but is valid", () => {
         INSERT INTO accounts VALUES('text-spaces','wallet',' 7 ','0','0');
         INSERT INTO accounts VALUES('text-exponent','wallet','1e2','0','0');
         INSERT INTO accounts VALUES('text-decimal','wallet','100.0','0','0');
-        INSERT INTO accounts VALUES('','',1,0,0);
         INSERT INTO accounts VALUES('limit','wallet',${MAX},0,0);
         INSERT INTO accounts VALUES('numeric','wallet',7,3,0);
         INSERT INTO reservations VALUES(5,'numeric','wallet',3,'reserved');
@@ -554,6 +611,26 @@ describe("old data that looks odd but is valid", () => {
                 ],
                 reservations: [{ n: 1100 + 2 + 2 }],
             }
+        );
+    });
+
+    it("leaves a table and a view that have nothing to do with the credit tables as they are", async () => {
+        tamper(
+            database.path,
+            `CREATE TABLE audit_log(id INTEGER PRIMARY KEY, line TEXT);
+            INSERT INTO audit_log(line) VALUES('kept'), ('also kept');
+            CREATE VIEW audit_lines AS SELECT line FROM audit_log;`
+        );
+
+        const accepted = await initNewAccount(database.path);
+
+        assert.deepEqual(
+            {
+                accepted: accepted.output,
+                version: versionOf(database.path),
+                lines: rowsOf(database.path, "SELECT line FROM audit_lines ORDER BY line"),
+            },
+            { accepted: { ok: true, credits: 5 }, version: 2, lines: [{ line: "also kept" }, { line: "kept" }] }
         );
     });
 

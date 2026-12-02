@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { ERROR_CODES, EXIT_STATUS, FAULT_POINTS, OPERATIONS, SQLITE_BUSY, USAGE } from "./constant.ts";
-import { CommandController } from "./controller/command.ts";
+import { CommandController, readJson } from "./controller/command.ts";
 import { BadRequestException, CommandException, UnavailableException } from "./exception/command-exception.ts";
 import { getDatabase, hasResultCode, initializeDBConnection } from "./infra/db.ts";
 import { isFaultAt } from "./infra/fault.ts";
@@ -23,7 +23,7 @@ const answerTo = (error: unknown) => {
 
 const readCommand = (): unknown => {
     try {
-        return JSON.parse(readFileSync(0, "utf8"));
+        return readJson(readFileSync(0, "utf8"));
     } catch {
         throw new BadRequestException("The command is not valid JSON", EXIT_STATUS.NOT_STARTED);
     }
