@@ -1,0 +1,38 @@
+Step 5 review: SQL integer overflow, text balances, null-key results
+Run on 2026-12-02 with Node v24.20.0 (SQLite 3.53.4). Scratch copies of fixtures/legacy.sqlite only.
+
+1. SQLite behaviour
+   SELECT 9223372036854775807 + 1        -> a float (no error)
+   sum()   of 1,100 x 9007199254740991   -> ERROR "integer overflow" (errcode 1)
+   total() of 1,100 x 9007199254740991   -> 9907919180215090000 (float, never fails)
+   node:sqlite binds every JavaScript number as REAL; INTEGER affinity stores it as an integer when that is lossless.
+
+2. The defect found (committed Step 5 code, real command line, `init` of a new tenant to trigger the upgrade)
+   1,100 settled reservations of 9007199254740991, spent 0 (valid history) -> exit 2 {"ok":false,"code":"ERROR","detail":"integer overflow"}
+   1,100 open reservations of 9007199254740991, reserved 9007199254740991 (invalid) -> exit 2 {"ok":false,"code":"ERROR","detail":"integer overflow"}
+   Both left the file unchanged (the transaction rolled back), but the first is valid data and the second should name its rule.
+
+3. The fix: the two rules that add up reservations use total() instead of sum().
+   Exactness check: "balance <> total(amounts)" and "balance > total(amounts)" against exact BigInt arithmetic,
+   20,000 random sets of amounts around the boundary x 5 balances: checked 100000, wrong 0.
+   Tests written first: 2 of the 42 migration tests (the overflow cases) failed before the change; after it, all 42 passed,
+   and with the 4 text/limit cases added, 46 of 46 pass.
+   Full suite: npm test 144 of 144 (it was 136; 8 new tests: 3 overflow/boundary refusals, 1 overflow/boundary acceptance, 4 text/limit refusals).
+
+4. Text balances (old column has INTEGER affinity). The real upgrade on a copy with legacy-b available set to:
+   "100", " 100 ", "+7", "1e2", "100.0"      stored integer  -> accepted, same number
+   "100.5"                                   stored real     -> refused, file unchanged
+   "-5"                                      stored integer  -> refused
+   "0x10", "", "abc", "100abc"               stored text     -> refused
+   "9007199254740992"                        stored integer  -> refused (one above the largest safe number)
+   "9223372036854775808"                     stored real     -> refused
+   Refusal text: "The database cannot be upgraded: an account balance is not a whole number from 0 to 9007199254740991"
+
+5. Null-key results
+   Old command line, reserve with "idempotency_key": null  -> {"ok":true,...}; a result row with op_key NULL is stored.
+   The same request again                                  -> ERROR UNIQUE constraint failed: reservations.request_id,
+                                                              after debiting the account a second time (available 80, reserved 20 for one reservation of 10).
+   Reserve with no idempotency_key at all                  -> ERROR "Provided value cannot be bound to SQLite parameter 1."
+   After the upgrade of a copy with three null-key results (nk-1 once, nk-2 twice): all three kept, op_key NULL, payload NULL, original order.
+   A lookup "op_key = 'anything'" finds none of them; UNIQUE(tenant, account, op_key) allows all three.
+   Step 5 code, same request ID with a new key -> ERROR (reservation already exists); balance unchanged (85/15/0). Step 6 decides the answer.

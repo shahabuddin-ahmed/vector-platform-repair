@@ -18,6 +18,11 @@ const OLD_COLUMNS: Record<string, string[]> = {
 };
 
 // [what is wrong, SQL that counts the rows where it is]. Each rule assumes the ones before it hold.
+// The two rules that add up reservations use total(), never sum(): sum() fails with "integer overflow" once the
+// amounts pass 2^63, and that is valid history (an account can reserve and settle its whole grant over 1,024 times).
+// total() adds as floating point and cannot fail. The comparison stays exact, because the other side is at most LARGEST:
+// a true total up to LARGEST is added exactly, and a larger one is at least 2^53, so it can never equal or fall
+// below a balance of at most LARGEST.
 const RULES: [string, string][] = [
     [
         `an account balance is not a whole number from 0 to ${LARGEST}`,
@@ -46,13 +51,13 @@ const RULES: [string, string][] = [
     [
         "the reserved credits of an account differ from its open reservations",
         `SELECT count(*) AS n FROM accounts a
-         WHERE a.reserved <> (SELECT COALESCE(sum(r.amount), 0) FROM reservations r
+         WHERE a.reserved <> (SELECT total(r.amount) FROM reservations r
                               WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'reserved')`,
     ],
     [
         "an account has spent more than its settled reservations",
         `SELECT count(*) AS n FROM accounts a
-         WHERE a.spent > (SELECT COALESCE(sum(r.amount), 0) FROM reservations r
+         WHERE a.spent > (SELECT total(r.amount) FROM reservations r
                           WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'settled')`,
     ],
     [

@@ -34,6 +34,15 @@ const initNewAccount = (path: string) =>
 const ACCOUNTS =
     "SELECT tenant, account, available, reserved, spent, granted, grant_source FROM accounts ORDER BY 1, 2";
 
+// SQL that adds one reservation of each amount to an account, for totals that SQLite cannot add in 64 bits
+const reservationsOf = (tenant: string, state: string, amounts: number[]): string =>
+    amounts
+        .map((amount, n) => `INSERT INTO reservations VALUES('${tenant}-${n}','${tenant}','w',${amount},'${state}');`)
+        .join("\n");
+
+// More amounts of the largest safe number than a signed 64-bit total can hold (1,024 of them reach 2^63)
+const MANY_LARGEST = Array(1100).fill(MAX);
+
 describe("upgrading a copy of the legacy database", () => {
     let database: TestDatabase;
 
@@ -320,6 +329,22 @@ describe("legacy databases the upgrade must not touch", () => {
         ["a negative balance", "UPDATE accounts SET available=-5 WHERE tenant='legacy-b'", "balance"],
         ["a fractional balance", "UPDATE accounts SET available=10.5 WHERE tenant='legacy-b'", "balance"],
         ["a balance that is text", "UPDATE accounts SET available='lots' WHERE tenant='legacy-b'", "balance"],
+        [
+            "a balance that is text with a number in it",
+            "UPDATE accounts SET available='100abc' WHERE tenant='legacy-b'",
+            "balance",
+        ],
+        [
+            "a balance that is hexadecimal text",
+            "UPDATE accounts SET available='0x10' WHERE tenant='legacy-b'",
+            "balance",
+        ],
+        ["a balance that is an empty text", "UPDATE accounts SET available='' WHERE tenant='legacy-b'", "balance"],
+        [
+            "a balance one above the largest safe number",
+            `UPDATE accounts SET available=${MAX + 1} WHERE tenant='legacy-b'`,
+            "balance",
+        ],
         ["balances that add up to more than the largest safe number", BIG, "add up"],
         [
             "a reserved balance that differs from the open reservations",
@@ -347,6 +372,21 @@ describe("legacy databases the upgrade must not touch", () => {
             "index or trigger",
         ],
         ["a column nobody knows", "ALTER TABLE accounts ADD COLUMN note TEXT", "columns"],
+        [
+            "open reservations that add up to more than 64 bits",
+            `INSERT INTO accounts VALUES('wide','w',0,${MAX},0);${reservationsOf("wide", "reserved", MANY_LARGEST)}`,
+            "reserved",
+        ],
+        [
+            "open reservations one above the reserved balance at the largest safe number",
+            `INSERT INTO accounts VALUES('edge','w',0,${MAX},0);${reservationsOf("edge", "reserved", [MAX, 1])}`,
+            "reserved",
+        ],
+        [
+            "one more spent than the settled reservations at the largest safe number",
+            `INSERT INTO accounts VALUES('edge','w',0,0,${MAX});${reservationsOf("edge", "settled", [MAX - 1])}`,
+            "spent",
+        ],
     ];
 
     for (const [problem, sql, words] of damaged) {
@@ -421,6 +461,9 @@ describe("old data that looks odd but is valid", () => {
         INSERT INTO results VALUES(NULL,'{"ok":true,"request_id":"zero","credits":100}');
         INSERT INTO results VALUES('k-settled','{"ok":true,"request_id":"settled-unknown","credits":100}');
         INSERT INTO accounts VALUES('text-numbers','wallet','100','0','0');
+        INSERT INTO accounts VALUES('text-spaces','wallet',' 7 ','0','0');
+        INSERT INTO accounts VALUES('text-exponent','wallet','1e2','0','0');
+        INSERT INTO accounts VALUES('text-decimal','wallet','100.0','0','0');
         INSERT INTO accounts VALUES('','',1,0,0);
         INSERT INTO accounts VALUES('limit','wallet',${MAX},0,0);
         INSERT INTO accounts VALUES('numeric','wallet',7,3,0);
@@ -474,6 +517,43 @@ describe("old data that looks odd but is valid", () => {
                 { op_key: "k-settled", tenant: "legacy-b", request_id: "settled-unknown" },
                 { op_key: null, tenant: "legacy-b", request_id: "zero" },
             ]
+        );
+    });
+
+    it("upgrades accounts whose totals reach the edge of 64 bits, with no raw overflow", async () => {
+        // Reserving the whole grant and settling it with no usage, 1,100 times, is valid history
+        tamper(
+            database.path,
+            `INSERT INTO accounts VALUES('wide','w',${MAX},0,0);
+            ${reservationsOf("wide", "settled", MANY_LARGEST)}
+            INSERT INTO accounts VALUES('exact-open','w',0,${MAX},0);
+            ${reservationsOf("exact-open", "reserved", [MAX - 1, 1])}
+            INSERT INTO accounts VALUES('exact-spent','w',0,0,${MAX});
+            ${reservationsOf("exact-spent", "settled", [MAX, 1])}`
+        );
+
+        const accepted = await initNewAccount(database.path);
+
+        assert.deepEqual(
+            {
+                accepted: accepted.output,
+                version: versionOf(database.path),
+                accounts: rowsOf(
+                    database.path,
+                    "SELECT tenant, available, reserved, spent, granted FROM accounts WHERE account = 'w' AND tenant <> 'new' ORDER BY 1"
+                ),
+                reservations: rowsOf(database.path, "SELECT count(*) AS n FROM reservations WHERE account = 'w'"),
+            },
+            {
+                accepted: { ok: true, credits: 5 },
+                version: 2,
+                accounts: [
+                    { tenant: "exact-open", available: 0, reserved: MAX, spent: 0, granted: MAX },
+                    { tenant: "exact-spent", available: 0, reserved: 0, spent: MAX, granted: MAX },
+                    { tenant: "wide", available: MAX, reserved: 0, spent: 0, granted: MAX },
+                ],
+                reservations: [{ n: 1100 + 2 + 2 }],
+            }
         );
     });
 
