@@ -10,6 +10,7 @@ output behind it in [docs/evidence/](docs/evidence/) and [docs/investigation/](d
 AI conversations behind this work:
 
 - Claude Code (implementation): https://claude.ai/code/cshk_01LMao9bP4Bu22WLEP1ZDKNn2oDYWWFKDUDREyze8Ypx26
+- Claude Code, complete session export (the shared link omits the parts lost to context compaction): [docs/ai-conversation/claude-code-full-session.html](docs/ai-conversation/claude-code-full-session.html), a saved page; download it to view it
 - Codex (independent review): https://chatgpt.com/s/cx_6b10ee162ae88191bfed930e2a1ed6df
 - Codex (independent review): https://chatgpt.com/s/cx_6b10ef2b961c8191b447805b8f696064
 

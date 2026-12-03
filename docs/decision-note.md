@@ -38,4 +38,4 @@ Throughput, power loss, other OSes and network filesystems are untested; overlap
 only Node 24.20.0 was run. A past error such as a negative usage hidden by other spending cannot be detected. Tenant
 IDs are trusted input, not authentication. A refused database blocks every tenant in it.
 
-AI conversation links: Claude Code https://claude.ai/code/cshk_01LMao9bP4Bu22WLEP1ZDKNn2oDYWWFKDUDREyze8Ypx26; Codex reviews https://chatgpt.com/s/cx_6b10ee162ae88191bfed930e2a1ed6df and https://chatgpt.com/s/cx_6b10ef2b961c8191b447805b8f696064
+AI conversation links (complete Claude Code export: docs/ai-conversation/claude-code-full-session.html): Claude Code https://claude.ai/code/cshk_01LMao9bP4Bu22WLEP1ZDKNn2oDYWWFKDUDREyze8Ypx26; Codex reviews https://chatgpt.com/s/cx_6b10ee162ae88191bfed930e2a1ed6df and https://chatgpt.com/s/cx_6b10ef2b961c8191b447805b8f696064
