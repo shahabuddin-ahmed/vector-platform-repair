@@ -1,0 +1,21 @@
+Manual verification guide: replay of docs/manual-verification.md and the README quick start
+Run on 2026-12-03 with Node v24.20.0 (macOS). No application code changed.
+
+Method
+   Every ```bash block of the guide was extracted, run in order from the repository folder in one shell, and its output
+   compared with the ```text block that follows it, once in bash and once in zsh (three rounds of each).
+
+Results
+   Guide: 12 blocks. Every block matched in every round, except in the two sections with overlapping processes:
+      section 4 (two reserves of 70 from 100): which of r1 and r2 wins, and the order of the two lines, vary;
+      section 8 (the same on the original): the order of the two lines and their credits (30 and -40, or -40 twice) vary;
+      the balance after them (-40) and the INSUFFICIENT answer on the repaired code never did.
+      The guide says so next to both blocks.
+   Corrections after review (replayed twice in each shell, same result): balance read-only wording; section 2 marked as
+      depending on section 1; both legacy balances shown right after the upgrade (60/40/0 and 100/0/0); a SHA-256 of the
+      legacy copy after two balance reads equals the fixture's, so balance changed no byte.
+   README quick start (4 commands): output identical in bash and zsh.
+   Section 4 repeated 5 more times by hand: exactly one reserve succeeded and one answered INSUFFICIENT each time; 30/70/0.
+   npm test after the change: 278 of 278 pass.
+   fixtures/legacy.sqlite SHA-256 before and after: c98d74ceae6f1bb8b57766090fc92e3092b1090ba1fe2e0ca7531d7ee8b73dbc
+   git status: README.md modified, docs/manual-verification.md and this file added; nothing under src/ or test/.

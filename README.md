@@ -7,19 +7,43 @@ The original code is kept in `test/fixtures/baseline/` so the tests can run agai
 Diagnosis, the decisions and the limits are in [docs/decision-note.md](docs/decision-note.md). Every claim here has
 output behind it in [docs/evidence/](docs/evidence/) and [docs/investigation/](docs/investigation/).
 
-## Run
+## Quick start
 
-Needs Node.js 24 or later. There is no build step and no runtime dependency.
+Needs Node.js 24 or later. There is no build step, no install and no runtime dependency. From the repository folder:
 
 ```bash
-cp fixtures/legacy.sqlite /tmp/try.sqlite
-echo '{"op":"balance","tenant_id":"legacy-a","account_id":"wallet"}' | node src/cli.mjs /tmp/try.sqlite
+node -v      # v24 or later
+npm test     # smoke test, then 278 tests, about 75 seconds
 ```
+
+The credit lifecycle on a temporary database (100 credits, reserve 70, settle 30):
+
+```bash
+DB=$(mktemp -d)/demo.sqlite
+echo '{"op":"init","tenant_id":"a","account_id":"wallet","credits":100}' | node src/cli.mjs "$DB"
+echo '{"op":"reserve","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"k1","amount":70}' | node src/cli.mjs "$DB"
+echo '{"op":"settle","tenant_id":"a","account_id":"wallet","request_id":"r1","idempotency_key":"s1","actual_usage":30}' | node src/cli.mjs "$DB"
+echo '{"op":"balance","tenant_id":"a","account_id":"wallet"}' | node src/cli.mjs "$DB"
+```
+
+```text
+{"ok":true,"credits":100}
+{"ok":true,"request_id":"r1","credits":30}
+{"ok":true,"credits":70}
+{"ok":true,"credits":70,"available":70,"reserved":0,"spent":30}
+```
+
+[docs/manual-verification.md](docs/manual-verification.md) goes on from here with copy-paste commands and the output to
+expect for idempotency and invalid input, tenant isolation, concurrency, rollback, lost responses and the legacy
+database. It uses temporary databases, leaves `fixtures/legacy.sqlite` untouched, and shows the original code failing
+the same checks.
+
+### Commands
 
 | Command | Needs | Answer |
 |---|---|---|
 | `init` | `tenant_id`, `account_id`, `credits` (whole number, at least 1) | `{ok, credits}`. Repeating the same grant answers the current balance; another grant is `CONFLICT` |
-| `balance` | `tenant_id`, `account_id` | `{ok, credits, available, reserved, spent}`, or `NOT_FOUND`. Never writes |
+| `balance` | `tenant_id`, `account_id` | `{ok, credits, available, reserved, spent}`, or `NOT_FOUND`. Read only: changes no data and never upgrades the database |
 | `reserve` | scope, `request_id`, `idempotency_key`, `amount` (at least 1) | `{ok, request_id, credits}`, or `INSUFFICIENT` |
 | `settle` | scope, `request_id`, `actual_usage` (0 up to the reserved amount); `idempotency_key` optional | `{ok, credits}` |
 
