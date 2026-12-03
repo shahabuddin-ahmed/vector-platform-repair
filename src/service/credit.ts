@@ -305,6 +305,7 @@ export class CreditService {
         if (!isReserveAnswer(parsed, requestId)) {
             throw notVerifiable();
         }
-        return { ...parsed, legacy_unverified: true };
+        // Only the fields a reserve answers: the stored text is not trusted to hold nothing else
+        return { ok: true, request_id: parsed.request_id, credits: parsed.credits, legacy_unverified: true };
     }
 }

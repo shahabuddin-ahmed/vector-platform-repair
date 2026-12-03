@@ -1,4 +1,5 @@
 Step 7: final verification. Run on 2026-12-02, Node v24.20.0, commit e119f09 (branch feature/credit-system-repair).
+Later results (after the final review fixes): docs/evidence/review-fixes.txt. This file records the run at the commit named above.
 
 1. Full suite, five runs (npm test = node test/smoke.mjs, then 'node --test --test-concurrency=1 "src/**/*.test.ts"')
 run 1: ℹ tests 274 ℹ pass 274 ℹ fail 0 duration 71 s  smoke: 1 pass

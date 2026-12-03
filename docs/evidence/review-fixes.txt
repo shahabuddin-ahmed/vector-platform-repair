@@ -1,0 +1,43 @@
+Fixes after the final independent review (items D1 to D8). Run on 2026-12-02, Node v24.20.0. The Git history was not changed.
+
+D1 numeric request ID (real bug). Before: the original CLI reserved with "request_id": 5. It stores the reservation as the text '5.0'
+and the result as {"request_id":5}. The repaired CLI then refused every changing command, for every tenant, with
+MIGRATION_REFUSED 'a stored result is not JSON or belongs to no reservation' (exit 2, file unchanged), because the number 5 does not equal '5.0'.
+The old test passed for the wrong reason: it inserted the SQL literal 5, which is stored as '5'.
+After: a number in a stored result is read the way the original stored it (as a real, so 5 names '5.0'); text stays as it is, so the
+number 5 and the text "5" name different reservations. The same file now upgrades: init exit 0, then settle "5.0" usage 4 gives credits 96, balance 96/0/4.
+A result that names a number for a reservation stored as '5' (not something the original could write) is still refused, 'belongs to no reservation'.
+
+D4 replay of an old result. Before: extra fields in the stored text were replayed ({"credits":999999,"admin":true,"code":"X",...}).
+After: only ok, request_id, credits and legacy_unverified are returned, as the original wrote them (no change for real legacy data).
+
+Tests written first, run on the code before the fixes (migration and idempotency files): ℹ tests 95 ℹ pass 89 ℹ fail 6 
+    ✖ is upgraded without losing a row or changing a number
+    ✖ keeps the grant equation exact at the largest safe number
+    ✖ refuses to write, and changes nothing, with a result that names a number for a reservation the original could not have stored under it
+    ✖ replays only the fields a reserve answers, whatever else the stored text holds
+    ✖ tells apart a reservation made with the number 5 and one made with the text 5
+    ✖ upgrades the file, and the old result stays attached to its reservation
+(four new tests and two odd-data tests whose numeric row now holds what the original really stores)
+
+After the fixes
+npm test, run 1: ℹ tests 278 ℹ pass 278 ℹ fail 0 
+npm test, run 2: ℹ tests 278 ℹ pass 278 ℹ fail 0 
+npm run test-unit: tests 94, pass 94, fail 0.  npm run test-integ: tests 184, pass 184, fail 0.  (94 + 184 = 278)
+The same tests with VECTOR_CLI set to the original CLI: ℹ tests 278 ℹ pass 122 ℹ fail 156 
+  = the 94 unit tests (they never start the command line) plus 28 of the 184 integration tests.
+npm run lint (tsc --noEmit): exit 0. npm run format:check: all matched files use Prettier code style.
+git diff 843b5df on test/smoke.mjs, src/schema.sql, contract.json, fixtures/, INCIDENTS.md: empty. fixtures/legacy.sqlite SHA-256 c98d74ceae6f... unchanged.
+
+Documentation corrections
+D2: the decision note now points to src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts:101, where CHECK(available + reserved + spent = granted) is.
+D3: the README has a sixth query, for a stored result that names no reservation or is not JSON. Run on the supplied fixture and on the numeric-ID file: no rows;
+    on a copy with a result for a missing reservation and a result that is not JSON: 2 rows.
+D5: the README says the check for other views and triggers is by text, so an unrelated view that mentions accounts, reservations or results is refused (a plain table is not).
+D8: the README fault-control sentence now separates after-account-update (ERROR, exit 2, undone) from after-result-before-response (commit, then exit 86);
+    it says that on the original 94 unit tests and 28 integration tests pass; it explains that a manual UPDATE on an upgraded file fails with
+    'no such function: credit_writer_v2' and which two triggers to drop on a copy; it says a file damaged by the reported incidents is refused for every tenant;
+    the decision note says why the derived grant is sound (the original's updates never change available + reserved + spent).
+Decision note length:      455 words (wc -w; it was 572 after the first round of fixes, 563 before, 892 before it was first shortened).
+                            Rendered with headless Chrome at 11 pt Helvetica, 2 cm margins: one page on A4 and on US Letter,
+                            also with two full-length claude.ai share links in place of the AI-link placeholder.
