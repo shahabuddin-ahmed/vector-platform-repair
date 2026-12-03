@@ -18,6 +18,13 @@ const OLD_COLUMNS: Record<string, string[]> = {
     results: ["op_key", "result_json"],
 };
 
+// The request ID a stored result names, as the original stored it in the reservation. The original bound a number as a
+// real, so a reservation made with the number 5 holds the text '5.0' while its result says 5. Text stays as it is, so
+// the number 5 and the text "5" name different reservations.
+const RESULT_OWNER = `CASE WHEN json_type(o.result_json, '$.request_id') IN ('integer', 'real')
+                         THEN CAST(CAST(json_extract(o.result_json, '$.request_id') AS REAL) AS TEXT)
+                         ELSE json_extract(o.result_json, '$.request_id') END`;
+
 // [what is wrong, SQL that counts the rows where it is]. Each rule assumes the ones before it hold.
 // The two rules that add up reservations use total(), never sum(): sum() fails with "integer overflow" once the
 // amounts pass 2^63, and that is valid history (an account can reserve and settle its whole grant over 1,024 times).
@@ -74,7 +81,7 @@ const RULES: [string, string][] = [
         "a stored result is not JSON or belongs to no reservation",
         `SELECT count(*) AS n FROM results o
          WHERE CASE WHEN json_valid(o.result_json)
-                    THEN NOT EXISTS (SELECT 1 FROM reservations r WHERE r.request_id = json_extract(o.result_json, '$.request_id'))
+                    THEN NOT EXISTS (SELECT 1 FROM reservations r WHERE r.request_id = ${RESULT_OWNER})
                     ELSE 1 END`,
     ],
 ];
@@ -120,7 +127,7 @@ const BUILD_AND_COPY = `
         SELECT request_id, tenant, account, amount, state, NULL FROM reservations;
     INSERT INTO results_new (tenant, account, op_key, request_id, payload, result_json)
         SELECT r.tenant, r.account, o.op_key, r.request_id, NULL, o.result_json
-        FROM results o JOIN reservations r ON r.request_id = json_extract(o.result_json, '$.request_id')
+        FROM results o JOIN reservations r ON r.request_id = ${RESULT_OWNER}
         ORDER BY o.rowid;`;
 
 // What the copy must have kept. These hold when the rules above held; they catch a mistake in this file.
