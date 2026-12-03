@@ -7,6 +7,12 @@ The original code is kept in `test/fixtures/baseline/` so the tests can run agai
 Diagnosis, the decisions and the limits are in [docs/decision-note.md](docs/decision-note.md). Every claim here has
 output behind it in [docs/evidence/](docs/evidence/) and [docs/investigation/](docs/investigation/).
 
+AI conversations behind this work:
+
+- Claude Code (implementation): https://claude.ai/code/cshk_01LMao9bP4Bu22WLEP1ZDKNn2oDYWWFKDUDREyze8Ypx26
+- Codex (independent review): https://chatgpt.com/s/cx_6b10ee162ae88191bfed930e2a1ed6df
+- Codex (independent review): https://chatgpt.com/s/cx_6b10ef2b961c8191b447805b8f696064
+
 ## Quick start
 
 Needs Node.js 24 or later. There is no build step, no install and no runtime dependency. From the repository folder:
