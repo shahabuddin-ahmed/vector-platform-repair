@@ -1,0 +1,171 @@
+FOLLOW-UP TRACE
+Each numbered command is its own Node process, so every retry is a retry after a process restart.
+Readbacks use the sqlite3 shell, read only, without the application code.
+
+=== Setup
+$ date '+%Y-%m-%dT%H:%M:%S%z'
+2026-12-04T11:31:42+0600
+$ git rev-parse --abbrev-ref HEAD && git rev-parse HEAD
+follow-up/assessment
+89fff55774a38076d367c1b991bda097fcd229c6
+# No output below means the code is the same as in the submitted commit
+$ git diff --stat 611186460a0e832e68b428a0b547cc11602057b9 -- src package.json
+$ node -v && sqlite3 --version
+v24.20.0
+3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)
+$ DB=/private/tmp/claude-501/s/851088560566/scratchpad/follow-up-db.CWQao2/credits.db
+$ test -e "$DB" && echo "database exists" || echo "database does not exist yet"
+database does not exist yet
+
+=== Step 1: tenant A reserves 71 and loses the response
+
+--- Command 1: initialize tenant A with 113
+$ printf '%s' '{"op":"init","tenant_id":"A","account_id":"wallet","credits":113}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":113}
+[exit status 0]
+
+--- Command 2: reserve 71, response lost after commit
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":71}' | ASSESSMENT_FAIL_AT=after-result-before-response node src/cli.mjs "$DB"
+(nothing on standard output)
+[exit status 86]
+
+--- Direct readback after command 2
+$ sqlite3 -readonly -header -column "$DB" "SELECT tenant, account, available, reserved, spent, granted FROM accounts ORDER BY tenant" "SELECT count(*) AS result_rows FROM results"
+tenant  account  available  reserved  spent  granted
+------  -------  ---------  --------  -----  -------
+A       wallet          42        71      0      113
+result_rows
+-----------
+          1
+
+--- Command 3: the same command with its fields in another order
+$ printf '%s' '{"amount":71,"idempotency_key":"k","request_id":"r","account_id":"wallet","tenant_id":"A","op":"reserve"}' | node src/cli.mjs "$DB"
+{"ok":true,"request_id":"r","credits":42}
+[exit status 0]
+
+--- Command 4: key k again with amount 72
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":72}' | node src/cli.mjs "$DB"
+{"ok":false,"code":"CONFLICT","detail":"The idempotency key was already used for a different command"}
+[exit status 2]
+
+--- Direct readback after command 4
+$ sqlite3 -readonly -header -column "$DB" "SELECT tenant, account, available, reserved, spent, granted FROM accounts ORDER BY tenant" "SELECT count(*) AS result_rows FROM results"
+tenant  account  available  reserved  spent  granted
+------  -------  ---------  --------  -----  -------
+A       wallet          42        71      0      113
+result_rows
+-----------
+          1
+
+=== Step 2: tenant B uses the same request ID and key
+
+--- Command 5: initialize tenant B with 97
+$ printf '%s' '{"op":"init","tenant_id":"B","account_id":"wallet","credits":97}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":97}
+[exit status 0]
+
+--- Command 6: reserve 41 with request r and key k
+$ printf '%s' '{"op":"reserve","tenant_id":"B","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":41}' | node src/cli.mjs "$DB"
+{"ok":true,"request_id":"r","credits":56}
+[exit status 0]
+
+--- Direct readback after command 6
+$ sqlite3 -readonly -header -column "$DB" "SELECT tenant, account, available, reserved, spent, granted FROM accounts ORDER BY tenant" "SELECT count(*) AS result_rows FROM results"
+tenant  account  available  reserved  spent  granted
+------  -------  ---------  --------  -----  -------
+A       wallet          42        71      0      113
+B       wallet          56        41      0       97
+result_rows
+-----------
+          2
+
+=== Step 3: tenant A settles 29 and loses the response
+
+--- Command 7: settle usage 29 with key s, response lost after commit
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s","actual_usage":29}' | ASSESSMENT_FAIL_AT=after-result-before-response node src/cli.mjs "$DB"
+(nothing on standard output)
+[exit status 86]
+
+--- Direct readback after command 7
+$ sqlite3 -readonly -header -column "$DB" "SELECT tenant, account, available, reserved, spent, granted FROM accounts ORDER BY tenant" "SELECT count(*) AS result_rows FROM results"
+tenant  account  available  reserved  spent  granted
+------  -------  ---------  --------  -----  -------
+A       wallet          84         0     29      113
+B       wallet          56        41      0       97
+result_rows
+-----------
+          3
+
+--- Command 8: the same settlement again, in a new process
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s","actual_usage":29}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":84}
+[exit status 0]
+
+--- Command 9: the same settlement with new key s2
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s2","actual_usage":29}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":84}
+[exit status 0]
+
+--- Direct readback after command 9
+$ sqlite3 -readonly -header -column "$DB" "SELECT tenant, account, available, reserved, spent, granted FROM accounts ORDER BY tenant" "SELECT count(*) AS result_rows FROM results"
+tenant  account  available  reserved  spent  granted
+------  -------  ---------  --------  -----  -------
+A       wallet          84         0     29      113
+B       wallet          56        41      0       97
+result_rows
+-----------
+          4
+
+--- Command 10: usage changed to 30, fresh key s3
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s3","actual_usage":30}' | node src/cli.mjs "$DB"
+{"ok":false,"code":"CONFLICT","detail":"The reservation was already settled with different usage"}
+[exit status 2]
+
+=== Final state, read directly from the database
+$ sqlite3 -readonly -header -column "$DB" "SELECT * FROM accounts ORDER BY tenant, account"
+tenant  account  available  reserved  spent  granted  grant_source
+------  -------  ---------  --------  -----  -------  ------------
+A       wallet          84         0     29      113  init
+B       wallet          56        41      0       97  init
+
+$ sqlite3 -readonly -header -column -nullvalue NULL "$DB" "SELECT * FROM reservations ORDER BY tenant, account, request_id"
+request_id  tenant  account  amount   state    actual_usage
+----------  ------  -------  ------  --------  ------------
+r           A       wallet       71  settled             29
+r           B       wallet       41  reserved  NULL
+
+$ sqlite3 -readonly -header -column "$DB" "SELECT tenant, account, op_key, request_id, payload, result_json FROM results ORDER BY rowid"
+tenant  account  op_key  request_id       payload                       result_json
+------  -------  ------  ----------  ------------------  -----------------------------------------
+A       wallet   k       r           ["reserve","r",71]  {"ok":true,"request_id":"r","credits":42}
+B       wallet   k       r           ["reserve","r",41]  {"ok":true,"request_id":"r","credits":56}
+A       wallet   s       r           ["settle","r",29]   {"ok":true,"credits":84}
+A       wallet   s2      r           ["settle","r",29]   {"ok":true,"credits":84}
+
+=== Comparison with docs/follow-up/predictions.md
+Exit status and exact standard output of each command, against the table in that file:
+  command 1: match
+  command 2: match
+  command 3: match
+  command 4: match
+  command 5: match
+  command 6: match
+  command 7: match
+  command 8: match
+  command 9: match
+  command 10: match
+Balances (available/reserved/spent):
+  A after the lost reservation: predicted 42/71/0, actual 42/71/0, match
+  A after the retry and the conflict: predicted 42/71/0, actual 42/71/0, match
+  B after its reservation: predicted 56/41/0, actual 56/41/0, match
+  A final: predicted 84/0/29, actual 84/0/29, match
+  B final: predicted 56/41/0, actual 56/41/0, match
+
+Checks against the predictions: 15, differences: 0
+
+Also checked, beyond the predictions: a full database dump taken before and after command 10 is
+identical.
+
+=== When the predictions were committed (run after the trace)
+$ git log -1 --format='%H %cI %s' -- docs/follow-up/predictions.md
+89fff55774a38076d367c1b991bda097fcd229c6 2026-12-04T11:27:36+06:00 docs: record follow up predictions before running the trace
