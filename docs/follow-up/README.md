@@ -21,7 +21,9 @@ and after the usage-30 attempt were identical. Apart from the date and database 
 | [Original script](trace-original.sh)              | Produced the raw trace; kept unedited as evidence, not for reruns   |
 | [Portable script](trace.sh)                       | The same trace, runnable from any checkout                          |
 | [My rerun](rerun.txt)                             | Output of my manual run of the portable script                      |
-| AI conversation                                   | Link for this follow-up: to be added                                |
+| [AI conversation][ai]                             | Shared Claude Code conversation for this follow-up                  |
+
+[ai]: https://claude.ai/code/cshk_01LMao9bP4Bu22WLEP1ZDKNn2oDYWWFKDUDREyze8Ypx26
 
 ## Run the trace again
 
