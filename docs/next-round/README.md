@@ -29,6 +29,11 @@ code, `test/fixtures/baseline/cli.mjs`, run by hand. It stands in for the restor
 
 ### 2a. The request and the failure (steps 1-9)
 
+![The request and the failure, steps 1-9](diagram-1-request-and-lost-reply.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 sequenceDiagram
     participant C as Client
@@ -49,7 +54,14 @@ sequenceDiagram
     Note over A,N: 9 app rolled back (D). Survive - reservation r (S), result k (S), map to op-001 (D), receipt at native (D)
 ```
 
+</details>
+
 ### 2b. After the rollback (steps 10-21)
+
+![After the rollback, steps 10-21](diagram-2-rollback-and-reconciliation.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -72,6 +84,8 @@ sequenceDiagram
     W-->>R: 20 stored answer, no second charge (S)
     Note over R,N: 21 confirmed edit is never sent again, a client retry of r and k gets the stored answer and op-001 - G1 dedupe only guards a legitimate retry (D)
 ```
+
+</details>
 
 ## 3. Implemented and tested, and not built
 
