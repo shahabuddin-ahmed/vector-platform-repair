@@ -1,0 +1,99 @@
+LOST REPLY, THEN A RESTORED BUILD
+Every command is its own process. Readbacks use the sqlite3 shell, read only, without either build.
+
+$ DB=/var/folders/3z/532nnmj125562hws2bcqvvnr0000gn/T/next-round.8eLecM/credits.db
+
+=== 1. Current build: the reservation commits and the reply is lost
+
+--- initialize tenant A with 113
+$ printf '%s' '{"op":"init","tenant_id":"A","account_id":"wallet","credits":113}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":113}
+[exit status 0]
+
+--- initialize tenant B with 97
+$ printf '%s' '{"op":"init","tenant_id":"B","account_id":"wallet","credits":97}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":97}
+[exit status 0]
+
+--- reserve 71 for request r under reservation key k, reply lost after commit
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":71}' | ASSESSMENT_FAIL_AT=after-result-before-response node src/cli.mjs "$DB"
+(nothing on standard output)
+[exit status 86]
+
+--- direct readback: the committed reservation
+$ sqlite3 -readonly -header -column -nullvalue NULL "$DB" "PRAGMA user_version" "SELECT tenant, account, available, reserved, spent FROM accounts ORDER BY tenant" "SELECT tenant, account, request_id, amount, state, actual_usage FROM reservations ORDER BY tenant" "SELECT tenant, account, op_key, request_id, payload, result_json FROM results ORDER BY rowid"
+user_version
+------------
+           2
+tenant  account  available  reserved  spent
+------  -------  ---------  --------  -----
+A       wallet          42        71      0
+B       wallet          97         0      0
+tenant  account  request_id  amount   state    actual_usage
+------  -------  ----------  ------  --------  ------------
+A       wallet   r               71  reserved  NULL
+tenant  account  op_key  request_id       payload                       result_json
+------  -------  ------  ----------  ------------------  -----------------------------------------
+A       wallet   k       r           ["reserve","r",71]  {"ok":true,"request_id":"r","credits":42}
+[exit status 0]
+
+=== 2. The release is rolled back: the restored build reads the same file
+
+--- restored build reads the balance of tenant A
+$ printf '%s' '{"op":"balance","tenant_id":"A","account_id":"wallet"}' | node test/fixtures/baseline/cli.mjs "$DB"
+{"ok":true,"credits":42,"available":42,"reserved":71,"spent":0}
+[exit status 0]
+
+--- restored build repeats the reserve of tenant A
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":71}' | node test/fixtures/baseline/cli.mjs "$DB"
+{"ok":true,"request_id":"r","credits":42}
+[exit status 0]
+
+--- restored build: tenant B sends its own request r under key k
+$ printf '%s' '{"op":"reserve","tenant_id":"B","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":41}' | node test/fixtures/baseline/cli.mjs "$DB"
+{"ok":true,"request_id":"r","credits":42}
+[exit status 0]
+
+--- restored build tries to settle tenant A
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s","actual_usage":29}' | node test/fixtures/baseline/cli.mjs "$DB"
+{"ok":false,"code":"ERROR","detail":"no such function: credit_writer_v2"}
+[exit status 2]
+
+Database dump before and after the four restored-build commands:
+identical.
+
+=== 3. The current build settles once
+
+--- settle usage 29 under settlement key s, reply lost after commit
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s","actual_usage":29}' | ASSESSMENT_FAIL_AT=after-result-before-response node src/cli.mjs "$DB"
+(nothing on standard output)
+[exit status 86]
+
+--- the same settlement again, in a new process
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s","actual_usage":29}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":84}
+[exit status 0]
+
+--- the same settlement under new settlement key s2
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s2","actual_usage":29}' | node src/cli.mjs "$DB"
+{"ok":true,"credits":84}
+[exit status 0]
+
+--- direct readback: the final state
+$ sqlite3 -readonly -header -column -nullvalue NULL "$DB" "PRAGMA user_version" "SELECT tenant, account, available, reserved, spent FROM accounts ORDER BY tenant" "SELECT tenant, account, request_id, amount, state, actual_usage FROM reservations ORDER BY tenant" "SELECT tenant, account, op_key, request_id, payload, result_json FROM results ORDER BY rowid"
+user_version
+------------
+           2
+tenant  account  available  reserved  spent
+------  -------  ---------  --------  -----
+A       wallet          84         0     29
+B       wallet          97         0      0
+tenant  account  request_id  amount   state   actual_usage
+------  -------  ----------  ------  -------  ------------
+A       wallet   r               71  settled            29
+tenant  account  op_key  request_id       payload                       result_json
+------  -------  ------  ----------  ------------------  -----------------------------------------
+A       wallet   k       r           ["reserve","r",71]  {"ok":true,"request_id":"r","credits":42}
+A       wallet   s       r           ["settle","r",29]   {"ok":true,"credits":84}
+A       wallet   s2      r           ["settle","r",29]   {"ok":true,"credits":84}
+[exit status 0]
