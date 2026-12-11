@@ -10,11 +10,16 @@ by `op-001` and matches against the operation map saved with the reservation, ne
 survives an application rollback is what was committed: the reservation, its stored result and the balances in the
 ledger, the operation map (design), and the receipt kept by the native system (section 7).
 
+**Video walkthrough** (two parts, because the recording limit is five minutes):
+
+-   [Part 1: the request and the lost reply, steps 1-9](https://www.loom.com/share/451fa828be564ff68db202c37f3b8a95)
+-   [Part 2: recovery after the rollback, steps 10-21](https://www.loom.com/share/46af772c5dd447e796b3f98b7f145009)
+
 ## 1. The five identifiers
 
 | ID                  | Example  | Meaning                           | Created by                                            | Scope                | Stored in                                           | Status                    |
 | ------------------- | -------- | --------------------------------- | ----------------------------------------------------- | -------------------- | --------------------------------------------------- | ------------------------- |
-| Tenant ID           | `A`      | Owner of the funds                | App, from the credential                              | Every lookup         | `accounts`, `reservations`, `results` keys          | S scoping; D credential   |
+| Tenant ID           | `A`      | Owner of the funds                | Backend service, from the credential                  | Every lookup         | `accounts`, `reservations`, `results` keys          | S scoping; D credential   |
 | Request ID          | `r`      | One reservation                   | Caller                                                | Tenant and account   | `reservations`                                      | S                         |
 | Reservation key     | `k`      | Retry identity of the reserve     | Caller                                                | Tenant and account   | `results`, with the payload `["reserve","r",71]`    | S                         |
 | Native operation ID | `op-001` | Retry identity of the native edit | The ledger side, at reservation                       | Tenant, account, `r` | Operation map (same transaction) and native receipt | D                         |
@@ -27,6 +32,10 @@ In the sample, `k` and `s` are the `idempotency_key` of two different commands. 
 Two short diagrams, numbered 1-21 as one trace. Balances read available/reserved/spent. The older build is the original
 code, `test/fixtures/baseline/cli.mjs`, run by hand. It stands in for the restored build.
 
+The boxes: the **client** is the user's app. The **backend service** takes the request and calls the other parts. The
+**ledger writer** is the repaired credit code, the only code that changes balances. The **database** is the SQLite file
+that holds the ledger. The **native edit system** runs the edit. The **reconciler** is a background job.
+
 ### 2a. The request and the failure (steps 1-9)
 
 ![The request and the failure, steps 1-9](diagram-1-request-and-lost-reply.png)
@@ -36,11 +45,11 @@ code, `test/fixtures/baseline/cli.mjs`, run by hand. It stands in for the restor
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant A as App (D)
-    participant W as Ledger writer (S)
-    participant D as Durable ledger (S)
-    participant N as Native system (D)
+    participant C as Client - user app
+    participant A as Backend service (D)
+    participant W as Ledger writer - credit code (S)
+    participant D as Database - SQLite ledger (S)
+    participant N as Native edit system (D)
     Note over C,N: IDs - tenant A, request r, reservation key k, native op-001, settlement key s
     Note over C,N: S = shipped and tested, D = proposed design, not built
     C->>A: 1 request r with credential (D)
@@ -51,7 +60,7 @@ sequenceDiagram
     A->>N: 6 execute edit, native operation op-001 (D)
     Note over N: 7 edit completes, receipt kept, needs guarantees G1 and G2 (D)
     N--xA: 8 reply lost
-    Note over A,N: 9 app rolled back (D). Survive - reservation r (S), result k (S), map to op-001 (D), receipt at native (D)
+    Note over A,N: 9 backend service rolled back (D). Survive - reservation r (S), result k (S), map to op-001 (D), receipt at native (D)
 ```
 
 </details>
@@ -65,13 +74,13 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant O as Restored build = original CLI run by hand (S)
-    participant D as Durable ledger (S)
-    participant W as Ledger writer, repaired build (S)
-    participant R as Reconciler (D)
-    participant N as Native system (D)
+    participant O as Old code after rollback - original CLI (S)
+    participant D as Database - SQLite ledger (S)
+    participant W as Ledger writer - repaired credit code (S)
+    participant R as Reconciler - background job (D)
+    participant N as Native edit system (D)
     Note over O,N: S = shipped and tested, D = proposed design, not built
-    O->>D: 10 restored build reads balance 42/71/0, one read, not proof of compatibility (S)
+    O->>D: 10 old code reads balance 42/71/0, one read, not proof of compatibility (S)
     O--xD: 11 its write is refused by the write fence (S)
     Note over R: 12 reconciler sweeps every 5 min (D). ALERT if r is open after 900 s - oldest_open_reservation_age_seconds (D)
     R->>W: 13 ask the writer for open reservation r and its op-001 (D)
@@ -210,19 +219,3 @@ today: the schema has no `reserved_at` column ([migration](../../src/infra/migra
 
 Output: [restored-build.txt](restored-build.txt). Script: [restored-build.sh](restored-build.sh), run with
 `bash docs/next-round/restored-build.sh`.
-
-## AI use
-
-I used AI tools to write and review this answer, in several rounds:
-
--   **Write.** Claude Code read the brief and the code, wrote this page and the run script, ran it, and drafted the
-    diagrams.
--   **Review with ChatGPT.** ChatGPT reviewed the diagrams and page over several rounds and proposed one alternative
-    diagram.
--   **Review with a second model.** Claude Opus 5.5, in a separate conversation, reviewed the page, the diagrams and
-    the run output several times, including a final check.
--   **Check every point.** Each review point was checked against the code and the run output before it was used. Points
-    the evidence did not support were left out. For example, one review said an older build's inserts would fail. That
-    was never tested, so this page says only that inserts by an older build were not tested.
-
-I chose what to keep. The earlier AI conversations are linked in the [main README](../../README.md).
