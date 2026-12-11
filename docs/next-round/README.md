@@ -36,6 +36,9 @@ The boxes: the **client** is the user's app. The **backend service** takes the r
 **ledger writer** is the repaired credit code, the only code that changes balances. The **database** is the SQLite file
 that holds the ledger. The **native edit system** runs the edit. The **reconciler** is a background job.
 
+The same two diagrams on an editable board: [Excalidraw](https://excalidraw.com/#json=Z-LeggyiKkmbiRRqPKPOg,DWTOyoUc_u_SuZMzJJliwA). Press Shift + 1 to see the
+whole board.
+
 ### 2a. The request and the failure (steps 1-9)
 
 ![The request and the failure, steps 1-9](diagram-1-request-and-lost-reply.png)
