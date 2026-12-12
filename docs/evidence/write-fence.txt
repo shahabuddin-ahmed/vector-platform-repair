@@ -1,0 +1,37 @@
+Write fence on insert, update and delete of the credit tables; the schema version stays 2. Run on 2026-12-12, Node v24.20.0, bash 3.2.57(1)-release.
+
+npm test: ℹ tests 284 ℹ pass 284 ℹ fail 0 
+npm run test-unit: ℹ tests 94 ℹ pass 94 ℹ fail 0 
+npm run test-integ: ℹ tests 190 ℹ pass 190 ℹ fail 0 
+The same tests with VECTOR_CLI set to the original CLI: ℹ tests 284 ℹ pass 123 ℹ fail 161 
+npm run lint (tsc --noEmit): exit 0
+npm run format:check: All matched files use Prettier code style!
+
+The rollback gate (docs/next-round/rollback-gate.sh), using the known fixture answers:
+  original build (output in rollback-gate.txt): exit 3, GATE: BALANCE ONLY, this release may serve balance reads; reserve and settle must go to the repaired writer
+  a fake release that prints the expected reads but exits 2 on every command: exit 1, GATE: FAIL, no traffic to this release; roll forward
+  a fake release that prints {"ok": true} for fresh writes and exits 2: exit 1, GATE: FAIL, no traffic to this release; roll forward
+  a fake release with matching reads and JSON refusals: exit 0, GATE: PASS, balance and the tested reserve replays match the fixture
+  the build of the earlier submission (af33aa7), a writer, so check 3 fails on purpose: exit 1, GATE: FAIL, no traffic to this release; roll forward
+  fixture setup answering NOT_FOUND with exit 0 (a stand-in node): exit 2, GATE: NOT RUN
+  a caller-relative path that does not exist from the caller's directory: exit 2, GATE: NOT RUN
+
+A file made by this build:
+  init A 100: {"ok":true,"credits":100} (exit 0)
+  user_version 2, fence triggers 9
+  after DROP TRIGGER results_insert_fence: 8 fences
+  init B 10: {"ok":true,"credits":10} (exit 0)
+  after the next accepted command: 9 fences
+
+The build of the earlier submission (af33aa7) on the same file, nothing changed by hand:
+  reserve r 30, key k:      {"ok":true,"request_id":"r","credits":70} (exit 0)
+  retry with new key k2:    {"ok":true,"request_id":"r","credits":70} (exit 0)
+  settle r, usage 10:       {"ok":true,"credits":90} (exit 0)
+  balance A:                {"ok":true,"credits":90,"available":90,"reserved":0,"spent":10} (exit 0)
+The original build on the same file:
+  reserve r5 5:             {"ok":false,"code":"ERROR","detail":"no such function: credit_writer_v2"} (exit 2)
+A raw insert without the fence function:
+  Parse error in 4th command line argument: no such function: credit_writer_v2
+  user_version 2, fence triggers 9
+
+Unchanged: the first migration, docs/follow-up and test/fixtures (git diff HEAD empty).

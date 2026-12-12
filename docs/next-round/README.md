@@ -5,6 +5,10 @@ tested. **D** marks a proposed production design that is **not built**: authenti
 receipts, the operation map, the reconciler and a deployment-level rollback. The evidence is the follow-up trace
 ([trace.txt](../follow-up/trace.txt)) and one extra run ([restored-build.txt](restored-build.txt)).
 
+**After the review:** the deployment boundary, the evidence a rollback must give before traffic returns, is answered in
+[deployment-boundary.md](deployment-boundary.md), with a runnable gate ([rollback-gate.sh](rollback-gate.sh)). It also
+closes a gap found while testing inserts: the fence now covers insert, update and delete of all three tables.
+
 **Short answers.** The platform trusts a native completion only as a receipt it fetches itself from the native system
 by `op-001` and matches against the operation map saved with the reservation, never the lost reply (section 5). What
 survives an application rollback is what was committed: the reservation, its stored result and the balances in the
@@ -124,11 +128,11 @@ After the reserve of 71 the file held `42/71/0` for tenant A and `97/0/0` for te
 | Tenant B's `r` and `k`, asked for 41  | The same answer, `r` and `credits` 42        | **Unsafe**: A's result, not scoped by tenant |
 | Settle for A                          | `no such function: credit_writer_v2`, exit 2 | Refused by the write fence                   |
 
-The fence is two triggers that call `credit_writer_v2` before any update of `accounts` or `reservations`
-([migration](../../src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts#L161-L162)). Only the
-repaired writer defines that function, so an older build cannot update these tables. The fence covers updates only;
-inserts by an older build were not tested. A dump of the database before and after these
-four commands was identical. The unsafe row comes from an unscoped key lookup
+At the time of this run, two triggers called `credit_writer_v2` before any update of `accounts` or `reservations`
+([migration](../../src/infra/migrations/20261202000001-scope-and-constrain-credit-tables.ts#L161-L162)). The original
+build lacked that function, so the triggers refused its updates. The current fence covers inserts, updates and deletes
+on all three credit tables. See [deployment-boundary.md](deployment-boundary.md). A dump before and after these four
+commands was identical. The unsafe row comes from an unscoped key lookup
 ([baseline cli.mjs:23](../../test/fixtures/baseline/cli.mjs#L23)). In the design, `reserve` and `settle` go only to the
 repaired writer during a rollback, so the older ledger code serves no ledger command. Tenant B's reply above shows why:
 it said `ok:true` with no reservation for B, so B's native edit could have run uncharged.

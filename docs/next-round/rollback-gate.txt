@@ -1,0 +1,199 @@
+ROLLBACK GATE
+Release under test: test/fixtures/baseline/cli.mjs
+
+$ DB=/var/folders/3z/532nnmj125562hws2bcqvvnr0000gn/T/rollback-gate.rLqsUO/credits.db
+
+=== 0. A ledger written by the current build: two tenants use the same request ID r and key k
+
+--- tenant A gets 113
+$ printf '%s' '{"op":"init","tenant_id":"A","account_id":"wallet","credits":113}' | node "$CURRENT" "$DB"
+{"ok":true,"credits":113}
+[exit status 0]
+
+--- tenant B gets 97
+$ printf '%s' '{"op":"init","tenant_id":"B","account_id":"wallet","credits":97}' | node "$CURRENT" "$DB"
+{"ok":true,"credits":97}
+[exit status 0]
+
+--- tenant A reserves 71 under r and k, reply lost after commit (exit 86, nothing printed)
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":71}' | ASSESSMENT_FAIL_AT=after-result-before-response node "$CURRENT" "$DB"
+(nothing on standard output)
+[exit status 86]
+
+--- tenant B reserves 41 under its own r and k
+$ printf '%s' '{"op":"reserve","tenant_id":"B","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":41}' | node "$CURRENT" "$DB"
+{"ok":true,"request_id":"r","credits":56}
+[exit status 0]
+
+--- tenant B reserves 10 under r2
+$ printf '%s' '{"op":"reserve","tenant_id":"B","account_id":"wallet","request_id":"r2","idempotency_key":"k2","amount":10}' | node "$CURRENT" "$DB"
+{"ok":true,"request_id":"r2","credits":46}
+[exit status 0]
+
+--- tenant B settles 4 of r2
+$ printf '%s' '{"op":"settle","tenant_id":"B","account_id":"wallet","request_id":"r2","idempotency_key":"s2","actual_usage":4}' | node "$CURRENT" "$DB"
+{"ok":true,"credits":52}
+[exit status 0]
+
+Expected answers from the fixture amounts:
+  balance A: {"ok":true,"credits":42,"available":42,"reserved":71,"spent":0}
+  balance B: {"ok":true,"credits":52,"available":52,"reserved":41,"spent":4}
+  repeat of A's reserve: {"ok":true,"request_id":"r","credits":42}
+  repeat of B's reserve: {"ok":true,"request_id":"r","credits":56}
+
+=== 1. Which release is running
+
+--- the release's file and the runtime
+$ shasum -a 256 "$RELEASE" && node --version
+d91dddcae8cea5ef7375235216eb36b97acf59fa2048b14620abf088d2fdd94a  test/fixtures/baseline/cli.mjs
+v24.20.0
+[exit status 0]
+In production: the version every instance reports, compared with the release record. Here: the file hash.
+
+=== 2. The database fences every row write
+
+--- schema version and trigger definitions
+$ q -readonly "$DB" "PRAGMA user_version" "SELECT name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name"
+2
+accounts_delete_fence
+accounts_insert_fence
+accounts_writer_fence
+reservations_delete_fence
+reservations_insert_fence
+reservations_writer_fence
+results_delete_fence
+results_insert_fence
+results_writer_fence
+[exit status 0]
+Version 2, and exactly the nine fence triggers in their canonical spelling.
+>>> 2 fence on insert, update and delete of all three tables: PASS
+
+=== 3. The restored release cannot create, change or delete a ledger record
+
+--- release: init of a new tenant C (must be refused)
+$ printf '%s' '{"op":"init","tenant_id":"C","account_id":"wallet","credits":50}' | node "$RELEASE" "$DB"
+{"ok":false,"code":"ERROR","detail":"table accounts has 7 columns but 5 values were supplied"}
+[exit status 2]
+
+--- release: init of tenant A again (a repeat: may answer, must not write)
+$ printf '%s' '{"op":"init","tenant_id":"A","account_id":"wallet","credits":113}' | node "$RELEASE" "$DB"
+{"ok":true,"credits":42}
+[exit status 0]
+
+--- release: reserve for A with a new request and key (must be refused)
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r9","idempotency_key":"k9","amount":5}' | node "$RELEASE" "$DB"
+{"ok":false,"code":"ERROR","detail":"no such function: credit_writer_v2"}
+[exit status 2]
+
+--- release: settle of A's open reservation r (must be refused)
+$ printf '%s' '{"op":"settle","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"s","actual_usage":29}' | node "$RELEASE" "$DB"
+{"ok":false,"code":"ERROR","detail":"no such function: credit_writer_v2"}
+[exit status 2]
+
+An older release that names its columns gets past a changed column count. The sqlite3 shell stands in for it,
+with one insert, one update and one delete on each table. Each must fail with the fence error:
+
+--- insert of an account
+$ q "$DB" "INSERT INTO accounts(tenant, account, available, reserved, spent, granted, grant_source) VALUES('C', 'wallet', 50, 0, 0, 50, 'init')"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- update of a balance
+$ q "$DB" "UPDATE accounts SET available = available + 1000"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- delete of an account
+$ q "$DB" "DELETE FROM accounts WHERE tenant = 'B'"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- insert of a reservation with no change to the account
+$ q "$DB" "INSERT INTO reservations(request_id, tenant, account, amount, state) VALUES('ghost', 'A', 'wallet', 50, 'reserved')"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- update of a reservation
+$ q "$DB" "UPDATE reservations SET state = 'settled', actual_usage = 0 WHERE tenant = 'A'"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- delete of a reservation
+$ q "$DB" "DELETE FROM reservations WHERE tenant = 'A'"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- insert of a stored result
+$ q "$DB" "INSERT INTO results(tenant, account, op_key, request_id, payload, result_json) VALUES('A', 'wallet', 'kx', 'r', 'reserve r 71', '{}')"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- change of a stored result
+$ q "$DB" "UPDATE results SET result_json = '{}'"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+--- delete of the stored results
+$ q "$DB" "DELETE FROM results"
+Parse error in 5th command line argument: no such function: credit_writer_v2
+[exit status 1]
+
+Refused by the fence: 9 of 9. Schema version, triggers and full dump before and after section 3:
+identical.
+>>> 3 no ledger record created, changed or deleted: PASS
+
+=== 4. The balance and reserve replay probes are scoped to their tenants
+Each read must exit 0 and print the expected fixture answer.
+
+--- release: balance of A
+$ printf '%s' '{"op":"balance","tenant_id":"A","account_id":"wallet"}' | node "$RELEASE" "$DB"
+{"ok":true,"credits":42,"available":42,"reserved":71,"spent":0}
+[exit status 0]
+expected: {"ok":true,"credits":42,"available":42,"reserved":71,"spent":0} [exit status 0]
+
+--- release: balance of B
+$ printf '%s' '{"op":"balance","tenant_id":"B","account_id":"wallet"}' | node "$RELEASE" "$DB"
+{"ok":true,"credits":52,"available":52,"reserved":41,"spent":4}
+[exit status 0]
+expected: {"ok":true,"credits":52,"available":52,"reserved":41,"spent":4} [exit status 0]
+>>> 4a balance reads scoped to tenant: PASS
+
+--- release: repeat of A's reserve
+$ printf '%s' '{"op":"reserve","tenant_id":"A","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":71}' | node "$RELEASE" "$DB"
+{"ok":true,"request_id":"r","credits":42}
+[exit status 0]
+expected: {"ok":true,"request_id":"r","credits":42} [exit status 0]
+
+--- release: repeat of B's reserve, same r and k as A
+$ printf '%s' '{"op":"reserve","tenant_id":"B","account_id":"wallet","request_id":"r","idempotency_key":"k","amount":41}' | node "$RELEASE" "$DB"
+{"ok":true,"request_id":"r","credits":42}
+[exit status 0]
+expected: {"ok":true,"request_id":"r","credits":56} [exit status 0]
+>>> 4b stored-result reads (reserve retries) scoped to tenant: FAIL
+
+=== 5. The ledger is whole and matches the snapshot taken before the rollback
+
+--- rules across the tables, open reservations, keys and integrity
+$ q -readonly -header -column "$DB" "SELECT (SELECT count(*) FROM accounts WHERE available + reserved + spent <> granted) AS grant_broken, (SELECT count(*) FROM accounts a WHERE a.reserved <> (SELECT total(amount) FROM reservations r WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'reserved')) AS reserved_broken, (SELECT count(*) FROM accounts a WHERE a.spent > (SELECT total(amount) FROM reservations r WHERE r.tenant = a.tenant AND r.account = a.account AND r.state = 'settled')) AS spent_broken, (SELECT count(*) FROM pragma_foreign_key_check) AS keys_broken, (SELECT integrity_check FROM pragma_integrity_check) AS integrity"
+grant_broken  reserved_broken  spent_broken  keys_broken  integrity
+------------  ---------------  ------------  -----------  ---------
+           0                0             0            0  ok
+[exit status 0]
+(spent_broken is an upper bound: reservations from the original command line do not record what they settled at.)
+Open reservations before: 2 open, 112.0 reserved. After: 2 open, 112.0 reserved.
+Schema version, triggers and full dump against the snapshot: identical.
+>>> 5 ledger whole and equal to the snapshot: PASS
+
+=== 6. Not run here
+- The release installed by the deploy pipeline, on every instance, against a copy of the live database.
+- The router: reserve and settle reach only the repaired ledger writer (configuration and a probe through it).
+- Canary traffic from synthetic tenants, then a small share of real traffic, stopped on any alert.
+
+=== Result
+2 fence on insert, update and delete of all three tables: PASS
+3 no ledger record created, changed or deleted: PASS
+4a balance reads scoped to tenant: PASS
+4b stored-result reads (reserve retries) scoped to tenant: FAIL
+5 ledger whole and equal to the snapshot: PASS
+
+GATE: BALANCE ONLY, this release may serve balance reads; reserve and settle must go to the repaired writer

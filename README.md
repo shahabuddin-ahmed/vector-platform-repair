@@ -20,7 +20,7 @@ Needs Node.js 24 or later. There is no build step, no install and no runtime dep
 
 ```bash
 node -v      # v24 or later
-npm test     # smoke test, then 278 tests, about 75 seconds
+npm test     # smoke test, then 284 tests, about 75 seconds
 ```
 
 The credit lifecycle on a temporary database (100 credits, reserve 70, settle 30):
@@ -76,19 +76,20 @@ without answering; retrying must not repeat the effect).
 ## Test
 
 ```bash
-npm test                   # smoke test, then 278 tests, about 75 seconds, no install needed
+npm test                   # smoke test, then 284 tests, about 75 seconds, no install needed
 npm run test-unit          # only the input-rule tests (*.unit.test.ts), no database
 npm run test-integ         # only the tests that run the command line (*.integ.test.ts)
 npm ci                     # only for the next two; downloads from the npm registry
 npm run lint               # tsc --noEmit
 npm run format:check       # Prettier: 4 spaces, double quotes, 120 columns
-VECTOR_CLI=$PWD/test/fixtures/baseline/cli.mjs node --test --test-concurrency=1 "src/**/*.test.ts"   # the original: 156 fail
+VECTOR_CLI=$PWD/test/fixtures/baseline/cli.mjs node --test --test-concurrency=1 "src/**/*.test.ts"   # the original: 161 fail
 ```
 
 Tests start the command line as separate processes on temporary databases, so they check what a caller sees. They sit
-beside the code in `test/` folders: `*.unit.test.ts` (input rules, 94 tests) and `*.integ.test.ts` (184). On the original,
-the 94 unit tests pass because they never start the command line, and 28 of the 184 integration tests pass. Latest results:
-[docs/evidence/review-fixes.txt](docs/evidence/review-fixes.txt) (earlier runs: `step7-final-verification.txt`).
+beside the code in `test/` folders: `*.unit.test.ts` (input rules, 94 tests) and `*.integ.test.ts` (190). On the original,
+the 94 unit tests pass because they never start the command line, and 29 of the 190 integration tests pass. Latest results:
+[docs/evidence/write-fence.txt](docs/evidence/write-fence.txt) (earlier runs: `review-fixes.txt`,
+`step7-final-verification.txt`).
 
 ## Upgrading an existing database
 
@@ -132,8 +133,16 @@ with the string `"5.0"`. A number in a stored result is read the same way, so th
 different reservations. Repeating such an old reserve, with its old key or a new one, answers `UNVERIFIABLE` and
 charges nothing: the stored result says `5`, not `"5.0"`, so it cannot be matched to the command. Settling still works.
 
-After the upgrade a manual `UPDATE` of `accounts` or `reservations` fails with `no such function: credit_writer_v2`.
-To repair a copy by hand, drop the triggers `accounts_writer_fence` and `reservations_writer_fence` first.
+With all nine fences installed, an insert, update or delete of `accounts`, `reservations` or `results` from a
+connection without the writer function fails with `no such function: credit_writer_v2`. To repair a copy by hand, drop
+the nine triggers whose names end in `_fence` first; the current writer's next accepted `init`, `reserve` or `settle`
+puts back any that are missing. The fence covers row writes only: `ALTER TABLE` and
+`DROP TABLE` are not fenced, and it guards against an older build by mistake, not a person on purpose.
+
+A database upgraded by the build of the earlier submission has only the two update fences. The current writer adds
+the other fences on its next accepted `init`, `reserve` or `settle`. The version stays `2`, so the earlier writer still
+runs on the file. The reader-release fixture gate and the separate writer rollback evidence are in
+[docs/next-round/deployment-boundary.md](docs/next-round/deployment-boundary.md).
 
 ## Code
 
