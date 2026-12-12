@@ -108,8 +108,7 @@ No. After every attempt the database was identical:
     test database.
 -   Compare trigger definitions in one standard spelling.
 
-<details>
-<summary>Read-only queries for a restored database</summary>
+Read-only queries for a restored database:
 
 ```bash
 # Check 2. Expect user_version 2 and the nine fence definitions.
@@ -133,5 +132,3 @@ sqlite3 -readonly -header -column "$DB" "
     (SELECT total(amount) FROM reservations WHERE state = 'reserved') AS open_amount;
   PRAGMA integrity_check;"
 ```
-
-</details>
