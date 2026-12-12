@@ -8,8 +8,7 @@ let database: DatabaseSync | undefined;
 export const initializeDBConnection = (databasePath: string): DatabaseSync => {
     database = new DatabaseSync(databasePath);
     database.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
-    // Updates of the credit tables call this function through triggers. A program that does not define it, such as
-    // the old command line, cannot change the data of an upgraded database.
+    // Every row write to a fenced credit table calls this function through a trigger.
     database.function(WRITER_FENCE_FUNCTION, () => 1);
     return database;
 };

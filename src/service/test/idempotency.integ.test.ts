@@ -10,6 +10,7 @@ import {
     rowsOf,
     runCommand,
     tamper,
+    tamperPastFence,
     TEST_ACCOUNT,
     versionOf,
     type TestDatabase,
@@ -323,7 +324,7 @@ describe("results stored by the old command line", () => {
 
     it("replays only the fields a reserve answers, whatever else the stored text holds", async () => {
         await upgrade();
-        tamper(
+        tamperPastFence(
             database.path,
             `UPDATE results SET result_json='{"ok":true,"request_id":"legacy-job","credits":60,"admin":true,"legacy_unverified":false}'
             WHERE op_key='legacy-reserve-key'`
@@ -489,7 +490,10 @@ describe("results stored by the old command line", () => {
         for (const [problem, text] of damaged) {
             it(`does not replay a result with ${problem}`, async () => {
                 await upgrade();
-                tamper(database.path, `UPDATE results SET result_json='${text}' WHERE op_key='legacy-reserve-key'`);
+                tamperPastFence(
+                    database.path,
+                    `UPDATE results SET result_json='${text}' WHERE op_key='legacy-reserve-key'`
+                );
                 const before = dumpOf(database.path);
 
                 const byKey = await reserve(LEGACY_A, "legacy-job", "legacy-reserve-key", 40);

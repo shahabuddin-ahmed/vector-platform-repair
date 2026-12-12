@@ -180,8 +180,15 @@ describe("upgrading a copy of the legacy database", () => {
                     "table:accounts",
                     "table:reservations",
                     "table:results",
+                    "trigger:accounts_delete_fence",
+                    "trigger:accounts_insert_fence",
                     "trigger:accounts_writer_fence",
+                    "trigger:reservations_delete_fence",
+                    "trigger:reservations_insert_fence",
                     "trigger:reservations_writer_fence",
+                    "trigger:results_delete_fence",
+                    "trigger:results_insert_fence",
+                    "trigger:results_writer_fence",
                 ],
                 reservationKeys: [
                     { table: "accounts", from: "tenant", to: "tenant" },
@@ -854,6 +861,25 @@ describe("the rules the upgraded database keeps itself", () => {
         }
     });
 
+    // An older release that names its columns gets past a changed column count, so only the fence can stop it
+    it("refuses an insert or a delete of any credit table, and any change of a stored result", () => {
+        const before = dumpOf(database.path);
+
+        for (const sql of [
+            "INSERT INTO accounts (tenant, account, available, reserved, spent, granted, grant_source) VALUES ('x', 'wallet', 5, 0, 0, 5, 'init')",
+            "INSERT INTO reservations (request_id, tenant, account, amount, state) VALUES ('ghost', 'legacy-b', 'wallet', 50, 'reserved')",
+            `INSERT INTO results (tenant, account, op_key, request_id, payload, result_json)
+             VALUES ('legacy-a', 'wallet', 'fake', 'legacy-job', '["reserve","legacy-job",40]', '{"ok":true,"request_id":"legacy-job","credits":999}')`,
+            "UPDATE results SET result_json = '{}'",
+            "DELETE FROM results",
+            "DELETE FROM reservations",
+            "DELETE FROM accounts WHERE tenant = 'new'",
+        ]) {
+            assert.throws(() => connection.exec(sql), new RegExp(WRITER_FENCE_FUNCTION), sql);
+        }
+        assert.deepEqual(dumpOf(database.path), before);
+    });
+
     it("refuses balances that do not add up to the grant, or that are negative", () => {
         connection.function(WRITER_FENCE_FUNCTION, () => 1);
 
@@ -866,6 +892,8 @@ describe("the rules the upgraded database keeps itself", () => {
     });
 
     it("refuses a result or a reservation that points into another scope", () => {
+        connection.function(WRITER_FENCE_FUNCTION, () => 1);
+
         assert.throws(
             () =>
                 connection.exec(
@@ -879,6 +907,124 @@ describe("the rules the upgraded database keeps itself", () => {
                     "INSERT INTO reservations (request_id, tenant, account, amount, state) VALUES ('r', 'nobody', 'wallet', 1, 'reserved')"
                 ),
             /FOREIGN KEY constraint failed/
+        );
+    });
+});
+
+describe("a database upgraded by the build that fenced only updates", () => {
+    let database: TestDatabase;
+
+    // Puts an upgraded file back the way the earlier build left it: version 2, two update fences, nothing else
+    const asEarlierBuildLeftIt = (path: string) =>
+        tamper(
+            path,
+            `DROP TRIGGER accounts_insert_fence; DROP TRIGGER accounts_delete_fence;
+             DROP TRIGGER reservations_insert_fence; DROP TRIGGER reservations_delete_fence;
+             DROP TRIGGER results_insert_fence; DROP TRIGGER results_writer_fence; DROP TRIGGER results_delete_fence;`
+        );
+    const triggerCount = (path: string) =>
+        rowsOf(path, "SELECT count(*) AS n FROM sqlite_schema WHERE type = 'trigger'")[0]?.n;
+
+    beforeEach(async () => {
+        database = createLegacyCopy();
+        await initNewAccount(database.path);
+        asEarlierBuildLeftIt(database.path);
+    });
+
+    afterEach(() => database.remove());
+
+    it("gets every fence from the next accepted command, keeps its data and stays at version 2", async () => {
+        const before = dumpOf(database.path);
+        const triggersBefore = triggerCount(database.path);
+
+        const answer = await initNewAccount(database.path);
+
+        assert.deepEqual(
+            {
+                triggersBefore,
+                answer: answer.output,
+                version: versionOf(database.path),
+                triggers: triggerCount(database.path),
+                data: dumpOf(database.path),
+            },
+            { triggersBefore: 2, answer: { ok: true, credits: 5 }, version: 2, triggers: 9, data: before }
+        );
+    });
+
+    it("answers a read and is not changed by it", async () => {
+        const hashBefore = hashOf(database.path);
+
+        const read = await runCommand(database.path, { op: "balance", ...LEGACY_B });
+
+        assert.deepEqual(
+            {
+                exitStatus: read.exitStatus,
+                output: read.output,
+                hashKept: hashOf(database.path) === hashBefore,
+                triggers: triggerCount(database.path),
+            },
+            {
+                exitStatus: 0,
+                output: { ok: true, credits: 100, available: 100, reserved: 0, spent: 0 },
+                hashKept: true,
+                triggers: 2,
+            }
+        );
+    });
+
+    it("gets back an update fence a person dropped and did not put back", async () => {
+        tamper(database.path, "DROP TRIGGER accounts_writer_fence");
+
+        await initNewAccount(database.path);
+
+        assert.equal(triggerCount(database.path), 9);
+        assert.throws(() => tamper(database.path, "UPDATE accounts SET available = available"), /credit_writer_v2/);
+    });
+});
+
+describe("a fully fenced database", () => {
+    let database: TestDatabase;
+
+    beforeEach(async () => {
+        database = createLegacyCopy();
+        await initNewAccount(database.path);
+    });
+
+    afterEach(() => database.remove());
+
+    it("gets back any fence a person dropped, at the next accepted command", async () => {
+        tamper(database.path, "DROP TRIGGER results_insert_fence; DROP TRIGGER accounts_delete_fence;");
+
+        await initNewAccount(database.path);
+
+        assert.deepEqual(
+            {
+                version: versionOf(database.path),
+                triggers: rowsOf(database.path, "SELECT count(*) AS n FROM sqlite_schema WHERE type = 'trigger'")[0]?.n,
+            },
+            { version: 2, triggers: 9 }
+        );
+    });
+
+    it("keeps its schema, version included, through an accepted command that has nothing to add", async () => {
+        const schemaOf = () => ({
+            // SQLite adds 1 to schema_version on every change of the schema, even one undone at once
+            schemaVersion: rowsOf(database.path, "PRAGMA schema_version")[0]?.schema_version,
+            definitions: rowsOf(database.path, "SELECT type, name, sql FROM sqlite_schema ORDER BY name"),
+        });
+        const before = schemaOf();
+
+        const reserved = await runCommand(database.path, {
+            op: "reserve",
+            ...LEGACY_B,
+            request_id: "j",
+            idempotency_key: "jk",
+            amount: 1,
+        });
+
+        assert.deepEqual(
+            { exitStatus: reserved.exitStatus, output: reserved.output, schema: schemaOf() },
+            { exitStatus: 0, output: { ok: true, request_id: "j", credits: 99 }, schema: before }
         );
     });
 });

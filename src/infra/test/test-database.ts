@@ -4,6 +4,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { WRITER_FENCE_FUNCTION } from "../../constant/database.ts";
 
 // Helpers for integration tests. They only ever use a database in a new temporary folder.
 
@@ -79,6 +80,17 @@ export const versionOf = (path: string): unknown => rowsOf(path, "PRAGMA user_ve
 export const tamper = (path: string, sql: string): void => {
     const database = new DatabaseSync(path);
     try {
+        database.exec(sql);
+    } finally {
+        database.close();
+    }
+};
+
+// The same, by a person who defines the fence function on purpose, so it can damage an upgraded database
+export const tamperPastFence = (path: string, sql: string): void => {
+    const database = new DatabaseSync(path);
+    try {
+        database.function(WRITER_FENCE_FUNCTION, () => 1);
         database.exec(sql);
     } finally {
         database.close();

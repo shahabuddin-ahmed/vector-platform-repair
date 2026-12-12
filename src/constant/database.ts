@@ -19,6 +19,5 @@ export const SQLITE_CONSTRAINT = 19;
 
 // The database layout this program writes, kept in PRAGMA user_version. Layouts 0 and 1 are the old one.
 export const CURRENT_SCHEMA_VERSION = 2;
-// Every update of a credit table calls this function, through a trigger, and only this program defines it.
-// A connection without it, such as the old command line, cannot change the data.
+// Every row write to a fenced credit table calls this function. The repaired writers register it on their connections.
 export const WRITER_FENCE_FUNCTION = "credit_writer_v2";
